@@ -14,6 +14,7 @@ import {
 import { getDomainConfig } from "@/lib/domains";
 import type { ComboRecord } from "@/lib/types";
 import { formatComboMarkdown } from "@/lib/markdownExport";
+import { filterRenderableCitations, isSafeExternalPaperUrl } from "@/lib/citations";
 
 interface ComboCardProps {
   combo: ComboRecord;
@@ -61,6 +62,9 @@ export default function ComboCard({
   };
 
   const domainCfg = getDomainConfig(combo.domain);
+  const validatedCitations = filterRenderableCitations(combo.adversary);
+  const paperAUrlSafe = isSafeExternalPaperUrl(combo.paperAUrl) ? combo.paperAUrl : null;
+  const paperBUrlSafe = isSafeExternalPaperUrl(combo.paperBUrl) ? combo.paperBUrl : null;
   const riskColor =
     combo.noveltyReport.residualRisk === "low"
       ? "text-[#60A5FA]"
@@ -116,9 +120,9 @@ export default function ComboCard({
               <strong className="text-[#60A5FA]">
                 Paper A ({getDomainConfig(combo.paperADomain || combo.domain).shortLabel} Mechanism):
               </strong>{" "}
-              {combo.paperAUrl ? (
+              {paperAUrlSafe ? (
                 <a
-                  href={combo.paperAUrl}
+                  href={paperAUrlSafe}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="underline decoration-slate-600 hover:decoration-[#60A5FA] hover:text-white inline-flex items-center gap-1"
@@ -129,15 +133,20 @@ export default function ComboCard({
               ) : (
                 combo.paperATitle
               )}
+              {combo.paperAPublishedDate && (
+                <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                  ({combo.paperAPublishedDate})
+                </span>
+              )}
             </span>
             <span aria-hidden="true" className="text-slate-600">/</span>
             <span>
               <strong className="text-[#F87171]">
                 Paper B ({getDomainConfig(combo.paperBDomain || combo.domain).shortLabel} Limitation):
               </strong>{" "}
-              {combo.paperBUrl ? (
+              {paperBUrlSafe ? (
                 <a
-                  href={combo.paperBUrl}
+                  href={paperBUrlSafe}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="underline decoration-slate-600 hover:decoration-[#F87171] hover:text-white inline-flex items-center gap-1"
@@ -147,6 +156,11 @@ export default function ComboCard({
                 </a>
               ) : (
                 combo.paperBTitle
+              )}
+              {combo.paperBPublishedDate && (
+                <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                  ({combo.paperBPublishedDate})
+                </span>
               )}
             </span>
           </div>
@@ -282,6 +296,91 @@ export default function ComboCard({
                   </span>
                 )}
               </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Novelty Fingerprint Searches, Closest Prior Art & Validated Adversary Audit */}
+      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#1E2942] border-t border-[#1E2942] bg-[#0A101E] text-xs">
+        <div className="px-6 py-4 space-y-1.5">
+          <div className="font-mono text-slate-400">
+            Novelty Fingerprint Searches ({combo.noveltyReport.searchesRun.length})
+          </div>
+          {combo.noveltyReport.searchesRun.length === 0 ? (
+            <p className="text-slate-500">No external co-occurrence queries logged.</p>
+          ) : (
+            <ul className="space-y-1 text-slate-300">
+              {combo.noveltyReport.searchesRun.slice(0, 3).map((s, idx) => (
+                <li key={idx} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                  <span className="truncate text-slate-200">{s.query}</span>
+                  <span className="shrink-0 text-slate-400">
+                    {s.source} · {s.status === "ok" ? `${s.hitCount} hits` : s.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="px-6 py-4 space-y-1.5">
+          <div className="font-mono text-slate-400">
+            Closest Prior Art ({combo.noveltyReport.closestPriorArt.length})
+          </div>
+          {combo.noveltyReport.closestPriorArt.length === 0 ? (
+            <p className="text-slate-400">
+              No direct overlap retrieved as of {combo.noveltyReport.checkedAsOfDate}.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {combo.noveltyReport.closestPriorArt.slice(0, 2).map((art) => {
+                const safeArtUrl = isSafeExternalPaperUrl(art.url) ? art.url : null;
+                return (
+                  <li key={art.paperId} className="text-slate-300 leading-snug">
+                    {safeArtUrl ? (
+                      <a
+                        href={safeArtUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-slate-100 underline decoration-slate-600 hover:decoration-[#60A5FA] inline-flex items-center gap-1"
+                      >
+                        <span>{art.title}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="text-slate-100">{art.title}</span>
+                    )}
+                    {art.publishedDate && (
+                      <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                        ({art.publishedDate})
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="px-6 py-4 space-y-1.5">
+          <div className="font-mono text-slate-400">
+            Adversary &amp; Validated Citations
+          </div>
+          <p className="text-slate-300 leading-snug line-clamp-2">
+            <strong className="text-slate-100">{combo.adversary.verdict}:</strong>{" "}
+            {combo.adversary.strongestObjection}
+          </p>
+          {validatedCitations.length > 0 ? (
+            <div className="font-mono text-[11px] text-[#60A5FA] truncate">
+              Verified IDs: {validatedCitations.join(", ")}
+            </div>
+          ) : !combo.adversary.citationsValidated ? (
+            <div className="font-mono text-[11px] text-[#F87171]">
+              Unvalidated citations suppressed.
+            </div>
+          ) : (
+            <div className="font-mono text-[11px] text-slate-500">
+              Pool citations verified (none required).
             </div>
           )}
         </div>

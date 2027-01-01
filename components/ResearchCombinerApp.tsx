@@ -421,9 +421,13 @@ export default function ResearchCombinerApp({
       <footer className="border-t border-[#1E2942] bg-[#07090F]">
         <div className="mx-auto max-w-[1360px] px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
           <p>
-            ArXynth — Thank you to arXiv for use of its open access interoperability. Abstracts are linked back to original source records.
+            ArXynth (not affiliated with arXiv) — Thank you to arXiv for use of its open access interoperability. Abstracts are linked back to original source records.
           </p>
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex flex-wrap items-center gap-4 shrink-0">
+            <Link href="/about" className="hover:text-white transition-colors">
+              About &amp; Limits (/about)
+            </Link>
+            <span aria-hidden="true">·</span>
             <Link href="/logs" className="hover:text-white transition-colors">
               Judge Audit Logs (/logs)
             </Link>

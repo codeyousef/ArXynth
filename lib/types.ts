@@ -172,9 +172,11 @@ export interface ComboRecord {
   paperAId: string;
   paperATitle: string;
   paperAUrl?: string;
+  paperAPublishedDate?: string;
   paperBId: string;
   paperBTitle: string;
   paperBUrl?: string;
+  paperBPublishedDate?: string;
   hypothesis: string;
   whyAuthorsMissedIt: string;
   predictedUpside: string;

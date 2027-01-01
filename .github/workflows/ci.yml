@@ -12,16 +12,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup latest LTS Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: "npm"
+          node-version: "lts/*"
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
-      - name: Run deterministic unit tests (rubric, citations, budget, pairing, cron auth, rules)
+      - name: Run deterministic unit tests (rubric, citations, budget, pairing, cron auth, rules, Phase 3 hardening)
         run: npx --yes tsx --test tests/*.test.ts
 
       - name: Lint codebase and Firestore security rules
@@ -32,7 +36,7 @@ jobs:
 
       - name: Secret leak check (block hardcoded Gemini/GitHub/Bearer secrets)
         run: |
-          if grep -rnIE "(sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,}|GEMINI_API_KEY\s*=\s*['\"]AIza)" app lib components tests; then
+          if grep -rnIE "(sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,}|GEMINI_API_KEY\s*=\s*['\"]AIza|rc_[0-9a-f]{16,})" app lib components tests; then
             echo "Potential hardcoded secret detected!"
             exit 1
           fi

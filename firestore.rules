@@ -113,7 +113,8 @@ service cloud.firestore {
           'id', 'ideaId', 'ideaHash',
           'domain', 'paperADomain', 'paperBDomain', 'isCrossDomain', 'crossDomainJumpLabel',
           'title',
-          'paperAId', 'paperATitle', 'paperAUrl', 'paperBId', 'paperBTitle', 'paperBUrl',
+          'paperAId', 'paperATitle', 'paperAUrl', 'paperAPublishedDate',
+          'paperBId', 'paperBTitle', 'paperBUrl', 'paperBPublishedDate',
           'hypothesis', 'whyAuthorsMissedIt', 'predictedUpside',
           'cheapestDecisiveTest', 'experimentSkeleton', 'killCriteria',
           'mechanismQuoteA', 'mechanismQuoteOffsetA', 'limitationQuoteB', 'limitationQuoteOffsetB',
@@ -133,9 +134,11 @@ service cloud.firestore {
         && isStr(data.paperAId, 1, 128)
         && isOptStr(data, 'paperATitle', 500)
         && isOptStr(data, 'paperAUrl', 500)
+        && isOptStr(data, 'paperAPublishedDate', 32)
         && isStr(data.paperBId, 1, 128)
         && isOptStr(data, 'paperBTitle', 500)
         && isOptStr(data, 'paperBUrl', 500)
+        && isOptStr(data, 'paperBPublishedDate', 32)
         && isStr(data.hypothesis, 10, 2500)
         && isOptStr(data, 'whyAuthorsMissedIt', 2000)
         && isOptStr(data, 'predictedUpside', 1000)

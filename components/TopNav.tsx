@@ -5,7 +5,7 @@ import Link from "next/link";
 export type WorkspaceTab = "workspace" | "watch" | "backtest";
 
 interface TopNavProps {
-  activeTab: WorkspaceTab | "logs";
+  activeTab: WorkspaceTab | "logs" | "about";
   onSelectTab?: (tab: WorkspaceTab) => void;
   onPrimaryAction?: () => void;
   isRunning?: boolean;
@@ -99,6 +99,16 @@ export default function TopNav({
           >
             Judge Logs
           </Link>
+          <Link
+            href="/about"
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+              activeTab === "about"
+                ? "border-[#DC2626] text-white"
+                : "border-transparent text-slate-400 hover:text-slate-100"
+            }`}
+          >
+            About
+          </Link>
         </nav>
 
         {/* Zone 3: 1 Primary Action */}
@@ -124,34 +134,57 @@ export default function TopNav({
       </div>
 
       {/* Compact mobile nav bar */}
-      {onSelectTab && (
-        <div className="flex md:hidden items-center justify-around border-t border-[#1E2942] px-4 py-2 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => onSelectTab("workspace")}
-            className={`px-2 py-1 ${activeTab === "workspace" ? "text-white font-semibold" : "text-slate-400"}`}
-          >
-            Workspace
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab("watch")}
-            className={`px-2 py-1 ${activeTab === "watch" ? "text-white font-semibold" : "text-slate-400"}`}
-          >
-            Watch
-          </button>
-          <button
-            type="button"
-            onClick={() => onSelectTab("backtest")}
-            className={`px-2 py-1 ${activeTab === "backtest" ? "text-white font-semibold" : "text-slate-400"}`}
-          >
-            Backtests
-          </button>
-          <Link href="/logs" className="px-2 py-1 text-slate-400 hover:text-white">
-            Judge Logs
-          </Link>
-        </div>
-      )}
+      <div className="flex md:hidden items-center justify-around border-t border-[#1E2942] px-3 py-2 text-xs font-medium">
+        {onSelectTab ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onSelectTab("workspace")}
+              className={`px-2 py-1 ${activeTab === "workspace" ? "text-white font-semibold" : "text-slate-400"}`}
+            >
+              Workspace
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab("watch")}
+              className={`px-2 py-1 ${activeTab === "watch" ? "text-white font-semibold" : "text-slate-400"}`}
+            >
+              Watch
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab("backtest")}
+              className={`px-2 py-1 ${activeTab === "backtest" ? "text-white font-semibold" : "text-slate-400"}`}
+            >
+              Backtests
+            </button>
+          </>
+        ) : (
+          <>
+            <Link href="/" className="px-2 py-1 text-slate-400 hover:text-white">
+              Workspace
+            </Link>
+            <Link href="/?tab=watch" className="px-2 py-1 text-slate-400 hover:text-white">
+              Watch
+            </Link>
+            <Link href="/?tab=backtest" className="px-2 py-1 text-slate-400 hover:text-white">
+              Backtests
+            </Link>
+          </>
+        )}
+        <Link
+          href="/logs"
+          className={`px-2 py-1 ${activeTab === "logs" ? "text-white font-semibold" : "text-slate-400 hover:text-white"}`}
+        >
+          Logs
+        </Link>
+        <Link
+          href="/about"
+          className={`px-2 py-1 ${activeTab === "about" ? "text-white font-semibold" : "text-slate-400 hover:text-white"}`}
+        >
+          About
+        </Link>
+      </div>
     </header>
   );
 }

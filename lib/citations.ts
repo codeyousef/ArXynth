@@ -48,6 +48,42 @@ export function normalizePaperRef(ref: string): string {
     .replace(/[^a-z0-9._-]/g, "");
 }
 
+const VALID_PAPER_ID_PATTERN =
+  /^(?:arxiv[_:]\d{4}[._]\d{4,5}(?:v\d+)?|\d{4}\.\d{4,5}(?:v\d+)?|s2_[a-zA-Z0-9_-]{4,80}|oa_[a-zA-Z0-9_-]{4,80}|doi[_:][a-zA-Z0-9._/-]{4,100}|10\.\d{4,9}\/[a-zA-Z0-9._;()/-]+|W\d{5,20})$/i;
+
+export function isSafeCitationId(id: string): boolean {
+  const trimmed = id.trim();
+  if (!trimmed || trimmed.length > 128) return false;
+  return VALID_PAPER_ID_PATTERN.test(trimmed);
+}
+
+export function filterRenderableCitations(adversary: {
+  citationsValidated: boolean;
+  citedPaperIds: string[];
+}): string[] {
+  if (!adversary.citationsValidated) return [];
+  const seen = new Set<string>();
+  const safe: string[] = [];
+  for (const id of adversary.citedPaperIds || []) {
+    if (!isSafeCitationId(id)) continue;
+    const norm = normalizePaperRef(id);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    safe.push(id.trim());
+  }
+  return safe;
+}
+
+export function isSafeExternalPaperUrl(url?: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 const BANNED_OVERCLAIM_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   { pattern: /\bnovel\s+discovery\b/gi, replacement: "candidate lead" },
   { pattern: /\bgroundbreaking\s+discovery\b/gi, replacement: "testable candidate" },

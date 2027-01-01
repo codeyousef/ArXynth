@@ -3,6 +3,7 @@ import { ArrowLeft, Compass, ExternalLink } from "lucide-react";
 import { findPrecomputedComboById } from "@/lib/demoData";
 import { getDomainConfig } from "@/lib/domains";
 import { getComboById } from "@/lib/server/firestoreRepo";
+import { isSafeExternalPaperUrl } from "@/lib/citations";
 import { ComboPermalinkClient } from "@/components/ComboPermalinkClient";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +16,19 @@ export default async function ComboPermalinkPage({
   const { id } = await params;
 
   const firestoreCombo = await getComboById(id);
-  const precomputed = !firestoreCombo ? findPrecomputedComboById(id) : null;
-  const combo = firestoreCombo || precomputed?.combo || null;
+  const precomputed = findPrecomputedComboById(id);
+  const combo = firestoreCombo
+    ? {
+        ...firestoreCombo,
+        paperAPublishedDate:
+          firestoreCombo.paperAPublishedDate ?? precomputed?.combo.paperAPublishedDate,
+        paperBPublishedDate:
+          firestoreCombo.paperBPublishedDate ?? precomputed?.combo.paperBPublishedDate,
+      }
+    : precomputed?.combo || null;
   const ideaPrompt = precomputed?.presetPrompt;
+  const paperAUrlSafe = isSafeExternalPaperUrl(combo?.paperAUrl) ? combo?.paperAUrl : null;
+  const paperBUrlSafe = isSafeExternalPaperUrl(combo?.paperBUrl) ? combo?.paperBUrl : null;
 
   return (
     <div className="min-h-screen bg-[#07090F] text-[#F2F4F8]">
@@ -76,24 +87,26 @@ export default async function ComboPermalinkPage({
                 )}
               </div>
               <div className="flex items-center gap-3 text-xs">
-                {combo.paperAUrl && (
+                {paperAUrlSafe && (
                   <a
-                    href={combo.paperAUrl}
+                    href={paperAUrlSafe}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[#9CB8E4] hover:underline"
                   >
-                    Paper A <ExternalLink className="h-3 w-3" />
+                    Paper A{combo.paperAPublishedDate ? ` (${combo.paperAPublishedDate})` : ""}{" "}
+                    <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
-                {combo.paperBUrl && (
+                {paperBUrlSafe && (
                   <a
-                    href={combo.paperBUrl}
+                    href={paperBUrlSafe}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[#9CB8E4] hover:underline"
                   >
-                    Paper B <ExternalLink className="h-3 w-3" />
+                    Paper B{combo.paperBPublishedDate ? ` (${combo.paperBPublishedDate})` : ""}{" "}
+                    <ExternalLink className="h-3 w-3" />
                   </a>
                 )}
               </div>
@@ -102,8 +115,8 @@ export default async function ComboPermalinkPage({
             <ComboPermalinkClient combo={combo} ideaPrompt={ideaPrompt} />
 
             <footer className="border-t border-white/10 pt-4 text-[11px] text-[#778296]">
-              ArXynth — Cross-Paper & Cross-Domain AI Research Combiner. Thank you to arXiv for use
-              of its open access interoperability.
+              ArXynth (not affiliated with arXiv) — Cross-Paper &amp; Cross-Domain AI Research
+              Combiner. Thank you to arXiv for use of its open access interoperability.
             </footer>
           </div>
         )}

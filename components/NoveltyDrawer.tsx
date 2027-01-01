@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ExternalLink, X } from "lucide-react";
+import { filterRenderableCitations, isSafeExternalPaperUrl } from "@/lib/citations";
 import type { ComboRecord } from "@/lib/types";
 
 interface NoveltyDrawerProps {
@@ -22,6 +23,7 @@ export default function NoveltyDrawer({ combo, onClose }: NoveltyDrawerProps) {
   if (!combo) return null;
 
   const { adversary, noveltyReport } = combo;
+  const validatedCitations = filterRenderableCitations(adversary);
 
   return (
     <div
@@ -106,11 +108,15 @@ export default function NoveltyDrawer({ combo, onClose }: NoveltyDrawerProps) {
               </div>
             </div>
 
-            {adversary.citedPaperIds.length > 0 && (
+            {validatedCitations.length > 0 ? (
               <div className="text-xs font-mono text-slate-400">
-                Validated retrieved citations: {adversary.citedPaperIds.join(", ")}
+                Validated retrieved citations: {validatedCitations.join(", ")}
               </div>
-            )}
+            ) : !adversary.citationsValidated ? (
+              <div className="text-xs font-mono text-[#F87171]">
+                Citation validation failed — unvalidated citation IDs suppressed.
+              </div>
+            ) : null}
           </section>
 
           {/* Citation Graph Overlap Check */}
@@ -172,25 +178,32 @@ export default function NoveltyDrawer({ combo, onClose }: NoveltyDrawerProps) {
               </p>
             ) : (
               <div className="space-y-3">
-                {noveltyReport.closestPriorArt.map((art) => (
-                  <div key={art.paperId} className="rounded-md border border-[#1E2942] bg-[#07090F] p-4 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <a
-                        href={art.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-medium text-slate-100 hover:text-[#60A5FA] inline-flex items-center gap-1"
-                      >
-                        {art.title}
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                      </a>
-                      <span className="text-xs font-mono text-slate-400 shrink-0">{art.publishedDate}</span>
+                {noveltyReport.closestPriorArt.map((art) => {
+                  const safeUrl = isSafeExternalPaperUrl(art.url) ? art.url : null;
+                  return (
+                    <div key={art.paperId} className="rounded-md border border-[#1E2942] bg-[#07090F] p-4 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        {safeUrl ? (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-slate-100 hover:text-[#60A5FA] inline-flex items-center gap-1"
+                          >
+                            {art.title}
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                          </a>
+                        ) : (
+                          <span className="font-medium text-slate-100">{art.title}</span>
+                        )}
+                        <span className="text-xs font-mono text-slate-400 shrink-0">{art.publishedDate}</span>
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">
+                        <strong className="text-slate-200">Why not the same:</strong> {art.whyNotSame}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      <strong className="text-slate-200">Why not the same:</strong> {art.whyNotSame}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

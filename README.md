@@ -17,7 +17,18 @@ ArXynth is **not** a daily paper feed, generic literature search, or autonomous 
 5. **Synthesizes & Adversarially Vets** top-3 pairs using a **separate adversarial reviewer** strictly restricted to retrieved paper IDs (hallucinated IDs are discarded and retried once), runs novelty co-occurrence fingerprint searches, applies **5 deterministic hard gates** + `/100` rubric, and ships at most **3 leads scoring > 65/100** (killing trivial or untestable pairs visibly).
 6. **Monitors saved leads via Watch v2**: watches grouped by domain with pause/unsubscribe & delete controls, daily GitHub Actions cron (`POST /api/cron/check-watches`), manual run button, and live new-paper arrival simulator classifying papers as `strengthens`, `kills`, `already-done`, or `irrelevant`.
 
-> **Epistemic Discipline:** ArXynth never claims "novel" or "discovery." Every lead states `"No prior art found in searched sources as of <date>"` alongside explicit residual novelty risk and a `<= 1 day` falsifiable test with numeric kill criteria.
+> **Epistemic Discipline:** ArXynth never claims "novel" or "discovery." Every lead states `"No prior art found in searched sources as of <date>"` alongside explicit residual prior-art risk and a `<= 1 day` falsifiable test with numeric kill criteria.
+
+---
+
+## Judge Verification Routes (No Login Required)
+
+- **`/`** — Interactive Workspace with 8 runnable AI domain presets (labeled `Cached Hero Run` vs. live Gemini execution), Watch v2 tab, and 4-domain historical Backtests tab.
+- **`/about`** — Gemini runtime model routing, live Pacific daily reserve counters, Google-first architecture overview, 12-domain Goldilocks bands, and documented scientific limits.
+- **`/logs`** — Live append-only Firestore `llm_call_logs` audit table showing real Gemini API calls (`timestamp`, `route`, `stage`, `model`, `fallbackUsed`, `tokens`, `latencyMs`, `status`).
+- **`/api/health`** — JSON health check confirming Gemini key configuration, Firestore connectivity, arXiv reachability, and server `CRON_SECRET` status.
+- **`/combos/[id]`** — Shareable combination permalink with verbatim quotes, dates, score breakdowns, adversary audit, and Markdown export.
+- **`SUBMISSION.md`** — Complete hackathon submission packet (title, tagline, description, 150–300 word Gemini usage summary, 90s demo script, timed video shot list, screenshots list, and eligibility checklist).
 
 ---
 
@@ -83,6 +94,6 @@ curl -fsS -X POST "$APP_URL/api/cron/check-watches" \
 
 ---
 
-## Attribution
+## Attribution & Non-Affiliation
 
-Thank you to **arXiv** for use of its open access interoperability. Paper metadata and abstracts are retrieved from arXiv, Semantic Scholar, and OpenAlex with direct attribution links back to the original source records.
+ArXynth is an independent research tool and is **not affiliated with, endorsed by, or sponsored by arXiv or Cornell University**. Thank you to **arXiv** for use of its open access interoperability. Paper metadata and abstracts are retrieved from arXiv, Semantic Scholar, and OpenAlex with direct attribution links back to the original source records.
