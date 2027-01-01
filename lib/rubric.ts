@@ -4,6 +4,7 @@ export const GOLDILOCKS_MIN_COSINE = 0.35;
 export const GOLDILOCKS_MAX_COSINE = 0.75;
 export const MIN_SHIP_SCORE = 65;
 export const MAX_SHIPPED_COMBOS = 3;
+export const MAX_CROSS_DOMAIN_BONUS = 4;
 
 export interface RubricEvaluationInput {
   mechanismQuoteA: string;
@@ -19,25 +20,28 @@ export interface RubricEvaluationInput {
   metricMentioned?: string;
   adversary: AdversaryReport;
   coOccurrenceHits: number;
+  goldilocksMin?: number;
+  goldilocksMax?: number;
+  isCrossDomain?: boolean;
 }
 
 const QUANTIFIED_PATTERN =
-  /(\d+(\.\d+)?\s*(%|x|×|ms|s|sec|min|mins|hr|hrs|hours|fps|db|psnr|ssim|lpips|fid|clip|f-score|cd|chamfer|gb|vram|steps|iters|k|m))|(reduce|cut|speedup|faster|lower|higher|gain|margin|bound|<=|>=|<|>)/i;
+  /(\d+(\.\d+)?\s*(%|x|×|ms|s|sec|min|mins|hr|hrs|hours|fps|hz|db|psnr|ssim|lpips|fid|fvd|fad|wer|ned|clip|clap|utmos|f-score|cd|chamfer|gb|vram|mb|steps|iters|nfe|tok\/s|tokens\/s|rtf|k|m|pts|points))|(reduce|cut|speedup|faster|lower|higher|gain|margin|bound|<=|>=|<|>)/i;
 
 const TIME_WITHIN_ONE_DAY_PATTERN =
-  /(\b([1-9]|1[0-9]|2[0-4])\s*(h|hr|hrs|hour|hours)\b|\b(<=|under|within|less than)\s*(1\s*day|24\s*h|24\s*hours|a\s*day)\b|\b[1-9]\d*\s*(min|mins|minutes)\b|\bsingle\s*(a100|h100|rtx\s*4090|gpu)\b)/i;
+  /(\b([1-9]|1[0-9]|2[0-4])\s*(h|hr|hrs|hour|hours)\b|\b(<=|under|within|less than)\s*(1\s*day|24\s*h|24\s*hours|a\s*day)\b|\b[1-9]\d*\s*(min|mins|minutes)\b|\bsingle\s*(a100|h100|rtx\s*4090|gpu|mac|m3|m4)\b|\b1x\s*(a100|h100|rtx\s*4090)\b)/i;
 
 const MULTI_DAY_PATTERN =
   /(\b([2-9]|[1-9]\d+)\s*(days|weeks|months)\b|\b(48|72|96|100)\s*(h|hrs|hours)\b|\bmulti-week\b|\b64\s*gpus?\b)/i;
 
 const DATASET_OR_BENCHMARK_PATTERN =
-  /(objaverse|gso|google scanned objects|t3bench|gp?t?eval3d|shapenet|scannet|mip-nerf|dtu|abo|omniobject3d|mvimgnet|thuman|co3d|prompt|benchmark|dataset)/i;
+  /(objaverse|gso|google scanned objects|t3bench|gp?t?eval3d|shapenet|scannet|mip-nerf|dtu|abo|omniobject3d|mvimgnet|thuman|co3d|ruler|needle-in-a-haystack|longbench|gsm8k|math-500|math|mmlu|wikitext|sharegpt|swe-bench|gaia|toolbench|webarena|osworld|alfworld|vbench|ucf-101|msr-vtt|webvid|evalcrafter|musiccaps|audiocaps|songdescriber|jamendo|geneval|dpg-bench|anytext|mario-eval|t2i-compbench|librispeech|seed-tts|vctk|expresso|imagenet|cifar|mmmu|mathvista|pope|video-mme|docvqa|libero|calvin|rlbench|simplerenv|meta-world|mt-bench|rewardbench|livecodebench|ifeval|prompt|benchmark|dataset)/i;
 
 const METRIC_PATTERN =
-  /(clip|fid|psnr|ssim|lpips|chamfer|f-score|iou|wall-clock|runtime|seconds|minutes|vram|gpu-hours|fid|kid|user study|edge|manifold|normal|albedo|roughness|relighting|sds)/i;
+  /(clip|clap|fid|fvd|fad|psnr|ssim|lpips|chamfer|f-score|iou|wer|ned|ocr|utmos|sim-o|perplexity|ppl|accuracy|pass@1|success rate|win rate|ttft|tokens\/s|tok\/s|throughput|rtf|wall-clock|runtime|latency|seconds|minutes|vram|gpu-hours|kid|user study|edge|manifold|normal|albedo|roughness|relighting|sds|vbench|geneval|hz|ece)/i;
 
 const BASELINE_PATTERN =
-  /(baseline|vs\.?|versus|compared to|ablation|original|vanilla|upstream|control|paper b)/i;
+  /(baseline|vs\.?|versus|compared to|ablation|original|vanilla|upstream|control|paper b|unmodified|standard)/i;
 
 export function hasSubstantiveQuote(quote: string | undefined): boolean {
   if (!quote) return false;
@@ -76,6 +80,10 @@ export function hasQuantifiedBoundedUpside(predictedUpside: string, killCriteria
 
 export function evaluateRubricAndGates(input: RubricEvaluationInput): RubricBreakdown {
   const killReasons: string[] = [];
+  const minBand = input.goldilocksMin ?? GOLDILOCKS_MIN_COSINE;
+  const maxBand = input.goldilocksMax ?? GOLDILOCKS_MAX_COSINE;
+  const midpoint = (minBand + maxBand) / 2;
+  const halfWidth = Math.max(0.05, (maxBand - minBand) / 2);
 
   // Hard Gate 1: Quoted evidence on both sides (mechanism A + limitation B)
   const quotedEvidenceBothSides =
@@ -84,18 +92,17 @@ export function evaluateRubricAndGates(input: RubricEvaluationInput): RubricBrea
     killReasons.push("Missing verbatim limitation-mechanism evidence quotes on both sides.");
   }
 
-  // Hard Gate 2: Goldilocks whole-paper cosine band [0.35, 0.75]
+  // Hard Gate 2: Domain-tunable Goldilocks whole-paper cosine band (default [0.35, 0.75])
   const goldilocksBand =
-    input.wholePaperCosine >= GOLDILOCKS_MIN_COSINE &&
-    input.wholePaperCosine <= GOLDILOCKS_MAX_COSINE;
+    input.wholePaperCosine >= minBand && input.wholePaperCosine <= maxBand;
   if (!goldilocksBand) {
-    if (input.wholePaperCosine > GOLDILOCKS_MAX_COSINE) {
+    if (input.wholePaperCosine > maxBand) {
       killReasons.push(
-        `Triviality kill: whole-paper cosine ${input.wholePaperCosine.toFixed(2)} exceeds Goldilocks ceiling (${GOLDILOCKS_MAX_COSINE}) — papers already occupy near-identical subspace.`
+        `Triviality kill: whole-paper cosine ${input.wholePaperCosine.toFixed(2)} exceeds Goldilocks ceiling (${maxBand.toFixed(2)}) — papers already occupy near-identical subspace.`
       );
     } else {
       killReasons.push(
-        `Distance kill: whole-paper cosine ${input.wholePaperCosine.toFixed(2)} falls below Goldilocks floor (${GOLDILOCKS_MIN_COSINE}) — insufficient structural bridge.`
+        `Distance kill: whole-paper cosine ${input.wholePaperCosine.toFixed(2)} falls below Goldilocks floor (${minBand.toFixed(2)}) — insufficient structural bridge.`
       );
     }
   }
@@ -138,17 +145,21 @@ export function evaluateRubricAndGates(input: RubricEvaluationInput): RubricBrea
     killReasons.push("Citation integrity kill: adversary referenced unverified paper IDs.");
   }
 
-  // Weighted Rubric / 100 (External signals + deterministic components, not LLM self-rating alone)
-  // 1. Fit (max 25): driven by mechanism(A)->limitation(B) embedding similarity + quoted evidence
+  // Weighted Rubric / 100 (External signals + deterministic components)
+  // 1. Fit (max 25)
   const normalizedFit = Math.max(0, Math.min(1, (input.mechLimSimilarity - 0.35) / 0.55));
   const fit = Math.round(normalizedFit * 20) + (quotedEvidenceBothSides ? 5 : 0);
 
   // 2. Testability (max 20)
   const testability = testableWithinOneDay
     ? 17 + (/\d/.test(input.killCriteria) ? 3 : 0)
-    : Math.min(9, (DATASET_OR_BENCHMARK_PATTERN.test(input.cheapestDecisiveTest) ? 4 : 0) + (METRIC_PATTERN.test(input.cheapestDecisiveTest) ? 4 : 0));
+    : Math.min(
+        9,
+        (DATASET_OR_BENCHMARK_PATTERN.test(input.cheapestDecisiveTest) ? 4 : 0) +
+          (METRIC_PATTERN.test(input.cheapestDecisiveTest) ? 4 : 0)
+      );
 
-  // 3. Novelty survival (max 20): driven by adversary verdict + external co-occurrence search hits
+  // 3. Novelty survival (max 20)
   let noveltySurvival = 0;
   if (input.adversary.verdict === "survives") noveltySurvival = 18;
   else if (input.adversary.verdict === "weakened") noveltySurvival = 13;
@@ -157,27 +168,38 @@ export function evaluateRubricAndGates(input: RubricEvaluationInput): RubricBrea
   else if (input.coOccurrenceHits >= 3) noveltySurvival = Math.max(0, noveltySurvival - 6);
   else if (input.coOccurrenceHits >= 1) noveltySurvival = Math.max(0, noveltySurvival - 2);
   if (input.adversary.trivialityRisk === "high") noveltySurvival = Math.max(0, noveltySurvival - 5);
-  else if (input.adversary.trivialityRisk === "medium") noveltySurvival = Math.max(0, noveltySurvival - 2);
+  else if (input.adversary.trivialityRisk === "medium")
+    noveltySurvival = Math.max(0, noveltySurvival - 2);
   noveltySurvival = Math.max(0, Math.min(20, noveltySurvival));
 
-  // 4. Goldilocks band score (max 15): peaks at 0.55 midpoint inside [0.35, 0.75]
+  // 4. Goldilocks band score (max 15): peaks at domain midpoint
   let goldilocks = 0;
   if (goldilocksBand) {
-    const distFromCenter = Math.abs(input.wholePaperCosine - 0.55) / 0.2;
+    const distFromCenter = Math.abs(input.wholePaperCosine - midpoint) / halfWidth;
     goldilocks = Math.round(15 - distFromCenter * 5);
   } else {
     goldilocks = 3;
   }
 
-  // 5. Disjointness (max 10): citation disjointness (6) + sub-community disjointness (4)
+  // 5. Disjointness (max 10)
   const disjointness = (input.citationDisjoint ? 6 : 0) + (input.subCommunityDisjoint ? 4 : 0);
 
   // 6. Upside boundedness (max 10)
-  const upside = quantifiedBoundedUpside ? (/\d+(\.\d+)?\s*%|\d+(\.\d+)?x/i.test(input.predictedUpside) ? 9 : 7) : 3;
+  const upside = quantifiedBoundedUpside
+    ? /\d+(\.\d+)?\s*%|\d+(\.\d+)?x/i.test(input.predictedUpside)
+      ? 9
+      : 7
+    : 3;
+
+  // 7. Cross-domain bonus (rubric bonus ONLY — explicitly never a hard gate)
+  const crossDomainBonus = input.isCrossDomain ? MAX_CROSS_DOMAIN_BONUS : 0;
 
   const total = Math.max(
     0,
-    Math.min(100, fit + testability + noveltySurvival + goldilocks + disjointness + upside)
+    Math.min(
+      100,
+      fit + testability + noveltySurvival + goldilocks + disjointness + upside + crossDomainBonus
+    )
   );
 
   const passedAllGates =
@@ -200,6 +222,7 @@ export function evaluateRubricAndGates(input: RubricEvaluationInput): RubricBrea
     goldilocks,
     disjointness,
     upside,
+    crossDomainBonus,
     total,
     gates: {
       quotedEvidenceBothSides,

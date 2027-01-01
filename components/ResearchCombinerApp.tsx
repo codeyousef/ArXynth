@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
-import type { PresetDefinition, SimulatedArrivalScenario } from "@/lib/demoData";
+import type { PresetDefinition, SimulatedArrivalItem } from "@/lib/demoData";
+import { detectDomainFromPrompt, getDomainConfig, type AiDomainId } from "@/lib/domains";
 import type {
   AlertRecord,
   BacktestData,
@@ -24,8 +25,8 @@ import BacktestPanel from "./BacktestPanel";
 
 interface ResearchCombinerAppProps {
   presets: PresetDefinition[];
-  backtest: BacktestData;
-  simulatedArrivals: SimulatedArrivalScenario[];
+  backtests: BacktestData[];
+  simulatedArrivals: SimulatedArrivalItem[];
   initialWatches: WatchRecord[];
   initialAlerts: AlertRecord[];
   initialBudget: BudgetCounterRecord;
@@ -34,7 +35,7 @@ interface ResearchCombinerAppProps {
 
 export default function ResearchCombinerApp({
   presets,
-  backtest,
+  backtests,
   simulatedArrivals,
   initialWatches,
   initialAlerts,
@@ -46,6 +47,8 @@ export default function ResearchCombinerApp({
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialTab);
   const [selectedPresetKey, setSelectedPresetKey] = useState<string | null>(defaultPreset.key);
   const [prompt, setPrompt] = useState(defaultPreset.prompt);
+  const [domainOverride, setDomainOverride] = useState<AiDomainId | null>(defaultPreset.domain);
+  const [allowCrossDomain, setAllowCrossDomain] = useState(true);
   const [constraints, setConstraints] = useState<IdeaConstraints>(defaultPreset.constraints);
   const [currentRun, setCurrentRun] = useState<IdeaRunResult>(defaultPreset.result);
 
@@ -62,9 +65,16 @@ export default function ResearchCombinerApp({
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const autoDetectedDomain = useMemo(
+    () => detectDomainFromPrompt(prompt).domain,
+    [prompt]
+  );
+  const activeDomain: AiDomainId = domainOverride ?? autoDetectedDomain;
+
   const handleSelectPreset = (preset: PresetDefinition) => {
     setSelectedPresetKey(preset.key);
     setPrompt(preset.prompt);
+    setDomainOverride(preset.domain);
     setConstraints(preset.constraints);
     setCurrentRun(preset.result);
     setRunError(null);
@@ -74,7 +84,9 @@ export default function ResearchCombinerApp({
   const handleRunLivePipeline = async () => {
     setActiveTab("workspace");
     setIsRunning(true);
-    setProgressMessage("Connecting to live Gemini + arXiv pipeline...");
+    setProgressMessage(
+      `Connecting to live ArXynth pipeline (${getDomainConfig(activeDomain).label})...`
+    );
     setRunError(null);
     setToastMessage(null);
     try {
@@ -83,6 +95,8 @@ export default function ResearchCombinerApp({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt,
+          domain: activeDomain,
+          allowCrossDomain,
           presetKey: selectedPresetKey ?? undefined,
           constraints,
           forceLive: true,
@@ -186,9 +200,14 @@ export default function ResearchCombinerApp({
     }
   };
 
-  const saveCombosAsWatch = async (combosToWatch: ComboRecord[], label: string) => {
+  const saveCombosAsWatch = async (
+    combosToWatch: ComboRecord[],
+    label: string,
+    domain?: AiDomainId
+  ) => {
     const payload = {
       ideaId: currentRun.ideaId,
+      domain: domain || currentRun.domain || activeDomain,
       label: label.slice(0, 180),
       queries:
         currentRun.expandedQueries.length > 0
@@ -225,11 +244,16 @@ export default function ResearchCombinerApp({
 
   const handleSaveSingleComboWatch = async (combo: ComboRecord) => {
     try {
-      await saveCombosAsWatch([combo], combo.title);
+      await saveCombosAsWatch([combo], combo.title, combo.domain || currentRun.domain);
     } catch (err) {
       setRunError(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const allPrecomputedShipped = useMemo(
+    () => presets.flatMap((p) => p.result.shippedCombos),
+    [presets]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#07090F] text-slate-100">
@@ -252,12 +276,22 @@ export default function ResearchCombinerApp({
               presets={presets}
               selectedPresetKey={selectedPresetKey}
               prompt={prompt}
+              activeDomain={activeDomain}
+              autoDetectedDomain={autoDetectedDomain}
+              isDomainOverridden={domainOverride !== null && domainOverride !== autoDetectedDomain}
+              allowCrossDomain={allowCrossDomain}
               constraints={constraints}
               isRunning={isRunning}
               error={runError}
               onSelectPreset={handleSelectPreset}
+              onSelectDomain={(dom) => {
+                setDomainOverride(dom);
+                setSelectedPresetKey(null);
+              }}
+              onToggleCrossDomain={setAllowCrossDomain}
               onPromptChange={(val) => {
                 setPrompt(val);
+                setDomainOverride(null);
                 setSelectedPresetKey(null);
               }}
               onConstraintsChange={setConstraints}
@@ -278,7 +312,7 @@ export default function ResearchCombinerApp({
                     Shipped Research Leads ({currentRun.shippedCombos.length})
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Max 3 leads scoring &gt; 65/100 after passing all 5 triviality, Goldilocks, testability, and citation-integrity gates.
+                    Max 3 leads scoring &gt; 65/100 after passing all 5 triviality, Goldilocks, testability, and citation-integrity gates. Cross-domain jumps earn a non-gate bonus.
                   </p>
                 </div>
 
@@ -297,10 +331,10 @@ export default function ResearchCombinerApp({
               {isRunning ? (
                 <div className="rounded-md border border-[#1E2942] bg-[#0D1322] p-8 space-y-3">
                   <div className="text-sm font-semibold text-white">
-                    {progressMessage || "Running live Research Combiner pipeline..."}
+                    {progressMessage || "Running live ArXynth pipeline..."}
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                    Streaming live progress from Gemini Flash-Lite, arXiv (3s polite spacing) + Semantic Scholar/OpenAlex, batched facet extraction, dual-space embeddings, top-3 synthesis, and separate adversarial kill checks. Every call is logged live to Firestore.
+                    Streaming live stage progress from Gemini Flash-Lite, arXiv (3s polite spacing) + Semantic Scholar/OpenAlex, v2 facet extraction with quote offsets, dual-space embeddings, cross-domain Goldilocks pairing, top-3 synthesis, and separate adversarial kill checks. Every call is logged live to Firestore.
                   </p>
                 </div>
               ) : currentRun.shippedCombos.length === 0 ? (
@@ -343,20 +377,30 @@ export default function ResearchCombinerApp({
               alerts={alerts}
               activeCombos={
                 currentRun.shippedCombos.length > 0
-                  ? currentRun.shippedCombos
-                  : presets[0].result.shippedCombos
+                  ? [
+                      ...currentRun.shippedCombos,
+                      ...allPrecomputedShipped.filter(
+                        (c) => !currentRun.shippedCombos.some((s) => s.id === c.id)
+                      ),
+                    ]
+                  : allPrecomputedShipped
               }
               simulatedArrivals={simulatedArrivals}
               onRefreshData={(nextWatches, nextAlerts) => {
                 setWatches(nextWatches);
                 setAlerts(nextAlerts);
+                setWatchedComboIds(new Set(nextWatches.flatMap((w) => w.comboIds)));
               }}
               onSaveCurrentRunToWatch={async () => {
                 const combos =
                   currentRun.shippedCombos.length > 0
                     ? currentRun.shippedCombos
                     : presets[0].result.shippedCombos;
-                await saveCombosAsWatch(combos, `Watch: ${currentRun.prompt.slice(0, 70)}`);
+                await saveCombosAsWatch(
+                  combos,
+                  `Watch (${getDomainConfig(currentRun.domain).shortLabel}): ${currentRun.prompt.slice(0, 60)}`,
+                  currentRun.domain
+                );
               }}
             />
           </motion.div>
@@ -369,7 +413,7 @@ export default function ResearchCombinerApp({
             animate={{ opacity: 1 }}
             transition={{ duration: 0.16 }}
           >
-            <BacktestPanel backtest={backtest} />
+            <BacktestPanel backtests={backtests} />
           </motion.div>
         )}
       </main>
@@ -377,7 +421,7 @@ export default function ResearchCombinerApp({
       <footer className="border-t border-[#1E2942] bg-[#07090F]">
         <div className="mx-auto max-w-[1360px] px-6 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
           <p>
-            Thank you to arXiv for use of its open access interoperability. Abstracts are linked back to original source records.
+            ArXynth — Thank you to arXiv for use of its open access interoperability. Abstracts are linked back to original source records.
           </p>
           <div className="flex items-center gap-4 shrink-0">
             <Link href="/logs" className="hover:text-white transition-colors">

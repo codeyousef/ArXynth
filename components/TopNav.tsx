@@ -26,7 +26,7 @@ export default function TopNav({
           onClick={() => onSelectTab?.("workspace")}
           className="font-display text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0 hover:text-white transition-colors"
         >
-          Research Combiner
+          Ar<span className="text-[#DC2626]">X</span>ynth
         </Link>
 
         {/* Zone 2: 4 Concise Single-Line Navigation Links */}
@@ -64,7 +64,7 @@ export default function TopNav({
                     : "border-transparent text-slate-400 hover:text-slate-100"
                 }`}
               >
-                Backtest
+                Backtests
               </button>
             </>
           ) : (
@@ -85,7 +85,7 @@ export default function TopNav({
                 href="/?tab=backtest"
                 className="whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent text-slate-400 hover:text-slate-100 transition-colors"
               >
-                Backtest
+                Backtests
               </Link>
             </>
           )}
@@ -145,7 +145,7 @@ export default function TopNav({
             onClick={() => onSelectTab("backtest")}
             className={`px-2 py-1 ${activeTab === "backtest" ? "text-white font-semibold" : "text-slate-400"}`}
           >
-            Backtest
+            Backtests
           </button>
           <Link href="/logs" className="px-2 py-1 text-slate-400 hover:text-white">
             Judge Logs

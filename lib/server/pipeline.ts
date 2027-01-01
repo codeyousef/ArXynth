@@ -7,22 +7,31 @@ import {
   validateCitedPaperIds,
 } from "../citations";
 import {
+  detectDomainFromPrompt,
+  getDomainConfig,
+  inferPaperDomain,
+  type AiDomainId,
+} from "../domains";
+import {
   checkCitationDisjointness,
+  findQuoteOffset,
   rankCandidatePairs,
   type PaperVectors,
 } from "../pairing";
 import { evaluateRubricAndGates, selectShippedAndKilled } from "../rubric";
-import type {
-  AdversaryReport,
-  ComboRecord,
-  IdeaConstraints,
-  IdeaRunResult,
-  PaperFacets,
-  PaperRecord,
+import {
+  FACET_SCHEMA_VERSION,
+  type AdversaryReport,
+  type ComboRecord,
+  type IdeaConstraints,
+  type IdeaRunResult,
+  type PaperFacets,
+  type PaperRecord,
 } from "../types";
 import {
   findCachedIdeaByHash,
   getCachedPaper,
+  isPaperCacheFresh,
   sanitizeFirestoreId,
   saveCombo,
   saveIdeaRun,
@@ -39,26 +48,48 @@ import {
   runNoveltyCoOccurrenceSearch,
 } from "./paperSearch";
 
+const AI_DOMAIN_ENUM = z.enum([
+  "llms",
+  "genai",
+  "3d",
+  "video",
+  "music_audio",
+  "image",
+  "agents",
+  "multimodal",
+  "speech",
+  "robotics",
+  "ai_systems",
+  "training_evals",
+]);
+
 const QueryExpansionSchema = z.object({
   queries: z.array(z.string().min(4).max(120)).min(4).max(6),
 });
 
-const FacetItemSchema = z.object({
+export const FacetItemV2Schema = z.object({
   paperId: z.string().min(1),
   problem: z.string().min(5).max(300),
   mechanism: z.string().min(8).max(400),
   mechanismQuote: z.string().min(12).max(500),
   representation: z.string().min(2).max(120),
+  modality: z.string().min(2).max(120).optional(),
+  architecture: z.string().min(2).max(140).optional(),
   dataset: z.string().min(2).max(160),
+  benchmark: z.string().min(2).max(160).optional(),
   metric: z.string().min(2).max(160),
   statedLimitation: z.string().min(8).max(400),
   limitationQuote: z.string().min(12).max(500),
+  compute: z.string().min(2).max(120).optional(),
+  latency: z.string().min(2).max(120).optional(),
   codeAvailability: z.enum(["public", "partial", "none", "unknown"]),
+  license: z.string().min(2).max(100).optional(),
   subCommunity: z.string().min(3).max(120),
+  inferredDomain: AI_DOMAIN_ENUM.optional(),
 });
 
 const FacetBatchSchema = z.object({
-  items: z.array(FacetItemSchema),
+  items: z.array(FacetItemV2Schema),
 });
 
 const SynthesisSchema = z.object({
@@ -84,24 +115,34 @@ const AdversarySchema = z.object({
 
 async function expandQueries(
   prompt: string,
+  domain: AiDomainId,
+  allowCrossDomain: boolean,
   constraints: IdeaConstraints,
   budgetState: RunBudgetState
 ): Promise<string[]> {
+  const domainCfg = getDomainConfig(domain);
+
   const res = await callGeminiStructured<{ queries: string[] }>({
     route: "/api/pipeline/run",
     stage: "query_expansion",
     tier: "lite",
     budgetState,
-    systemInstruction:
-      "You are a 3D generation research librarian. Expand a user's 3D generation research idea into 4 to 6 short, focused 2-to-4-word arXiv search phrases (for example: '3D mesh generation', 'quad mesh topology', 'Gaussian splatting 3D', 'single image 3D'). Avoid long sentences so arXiv keyword search returns 15-25 papers per query. Return strict JSON.",
-    prompt: `Idea: ${prompt}
+    systemInstruction: `You are an AI research librarian for ArXynth. Expand a user's ${domainCfg.label} research idea into 4 to 6 short, focused 2-to-4-word arXiv/OpenAlex search phrases. ${
+      allowCrossDomain
+        ? "Include at least 1 cross-domain bridge query targeting adjacent AI fields whose mechanism could fix this bottleneck (e.g., AI systems memory paging for agents, audio codecs for video, video priors for 3D)."
+        : "Keep all queries strictly within the target domain."
+    } Avoid long sentences so keyword search returns 15-25 papers per query. Return strict JSON.`,
+    prompt: `Target Domain: ${domainCfg.label} (${domainCfg.description})
+Idea: ${prompt}
+Domain Starter Templates: ${domainCfg.queryTemplates.join(" | ")}
+Cross-Domain Bridge Ideas: ${domainCfg.crossDomainBridgeQueries.join(" | ")}
 Constraints:
-- Dataset: ${constraints.datasetConstraint || "any standard 3D benchmark (T3Bench, Objaverse, GSO)"}
-- Compute: ${constraints.computeConstraint || "single A100 <= 1 day"}
+- Dataset/Benchmark: ${constraints.datasetConstraint || domainCfg.benchmarks.slice(0, 3).join(", ")}
+- Compute: ${constraints.computeConstraint || domainCfg.defaultCompute}
 - Must use: ${constraints.mustUse || "none"}
 - Must avoid: ${constraints.mustAvoid || "none"}
 
-Generate 4 to 6 concise 2-to-4-word keyword search queries specifically within 3D generation research.`,
+Generate 4 to 6 concise 2-to-4-word keyword search queries.`,
     schema: {
       type: "object",
       properties: {
@@ -119,33 +160,34 @@ Generate 4 to 6 concise 2-to-4-word keyword search queries specifically within 3
     if (parsed.success) return parsed.data.queries;
   }
 
-  // Fallback queries strictly derived from user prompt if budget exhausted
-  const base = prompt.replace(/[^\w\s-]/g, " ").trim().split(/\s+/).slice(0, 6).join(" ");
-  return [
-    `${base} 3D generation`,
-    `${base} 3D Gaussian splatting`,
-    `${base} mesh synthesis diffusion`,
-    `${base} text-to-3D efficiency`,
+  const fallback = [
+    ...domainCfg.queryTemplates.slice(0, 3),
+    ...(allowCrossDomain ? domainCfg.crossDomainBridgeQueries.slice(0, 2) : domainCfg.queryTemplates.slice(3, 4)),
   ];
+  return fallback.slice(0, 5);
 }
 
 async function extractFacetsBatched(
   papers: PaperRecord[],
+  domain: AiDomainId,
   budgetState: RunBudgetState,
   onProgress?: (msg: string) => void
 ): Promise<{ papersWithFacets: PaperRecord[]; droppedCount: number }> {
+  const domainCfg = getDomainConfig(domain);
   const toExtract: PaperRecord[] = [];
   const hydrated: PaperRecord[] = [];
 
-  // 1. Check Firestore facet cache by canonical paper ID in parallel
+  // 1. Check Firestore facet cache by canonical paper ID + v2 schema version + 7-day staleness policy
   const cachedResults = await Promise.all(papers.map((p) => getCachedPaper(p.id)));
   papers.forEach((paper, idx) => {
     const cached = cachedResults[idx];
-    if (cached?.facets?.mechanism && cached.facets.statedLimitation) {
+    if (isPaperCacheFresh(cached) && cached?.facets) {
       hydrated.push({
         ...paper,
+        domain: cached.domain || cached.facets.inferredDomain || paper.domain,
         facets: cached.facets,
         facetModel: cached.facetModel,
+        facetSchemaVersion: cached.facetSchemaVersion || FACET_SCHEMA_VERSION,
       });
     } else {
       toExtract.push(paper);
@@ -163,7 +205,7 @@ async function extractFacetsBatched(
 
   if (chunks.length > 0) {
     onProgress?.(
-      `Extracting grounded facets for ${batchTarget.length} uncached papers (${hydrated.length} cache hits) in ${chunks.length} parallel batch(es)...`
+      `Extracting v2 grounded facets for ${batchTarget.length} uncached papers (${hydrated.length} v2 cache hits) in ${chunks.length} parallel batch(es)...`
     );
   }
 
@@ -172,19 +214,18 @@ async function extractFacetsBatched(
       const inputText = chunk
         .map(
           (p) =>
-            `[PAPER_ID: ${p.id}]\nTitle: ${p.title}\nAbstract: ${p.abstract.slice(0, 1200)}`
+            `[PAPER_ID: ${p.id}]\nTitle: ${p.title}\nCategories: ${p.categories.join(", ")}\nAbstract: ${p.abstract.slice(0, 1250)}`
         )
         .join("\n\n---\n\n");
 
       const extractOnce = async () =>
         callGeminiStructured<{ items: Array<PaperFacets & { paperId: string }> }>({
           route: "/api/pipeline/run",
-          stage: `facet_extraction_batch_${batchIdx + 1}`,
+          stage: `facet_extraction_v2_batch_${batchIdx + 1}`,
           tier: "lite",
           budgetState,
-          systemInstruction:
-            "Extract structured 3D generation research facets from each paper abstract. Every mechanismQuote and limitationQuote MUST be grounded verbatim or near-verbatim in the abstract. Never invent claims not present in the abstract. Return strict JSON.",
-          prompt: `Extract facets for these ${chunk.length} 3D generation papers:\n\n${inputText}`,
+          systemInstruction: `Extract v2 structured AI research facets from each paper abstract (primary search context: ${domainCfg.label}). Every mechanismQuote and limitationQuote MUST be copied verbatim from the provided abstract so character offsets match. Classify inferredDomain accurately from the 12 AI domains so cross-domain combinations can be detected. Return strict JSON.`,
+          prompt: `Extract v2 facets for these ${chunk.length} AI research papers:\n\n${inputText}`,
           schema: {
             type: "object",
             properties: {
@@ -198,15 +239,38 @@ async function extractFacetsBatched(
                     mechanism: { type: "string" },
                     mechanismQuote: { type: "string" },
                     representation: { type: "string" },
+                    modality: { type: "string" },
+                    architecture: { type: "string" },
                     dataset: { type: "string" },
+                    benchmark: { type: "string" },
                     metric: { type: "string" },
                     statedLimitation: { type: "string" },
                     limitationQuote: { type: "string" },
+                    compute: { type: "string" },
+                    latency: { type: "string" },
                     codeAvailability: {
                       type: "string",
                       enum: ["public", "partial", "none", "unknown"],
                     },
+                    license: { type: "string" },
                     subCommunity: { type: "string" },
+                    inferredDomain: {
+                      type: "string",
+                      enum: [
+                        "llms",
+                        "genai",
+                        "3d",
+                        "video",
+                        "music_audio",
+                        "image",
+                        "agents",
+                        "multimodal",
+                        "speech",
+                        "robotics",
+                        "ai_systems",
+                        "training_evals",
+                      ],
+                    },
                   },
                   required: [
                     "paperId",
@@ -214,12 +278,18 @@ async function extractFacetsBatched(
                     "mechanism",
                     "mechanismQuote",
                     "representation",
+                    "modality",
+                    "architecture",
                     "dataset",
+                    "benchmark",
                     "metric",
                     "statedLimitation",
                     "limitationQuote",
+                    "compute",
+                    "latency",
                     "codeAvailability",
                     "subCommunity",
+                    "inferredDomain",
                   ],
                 },
               },
@@ -252,12 +322,30 @@ async function extractFacetsBatched(
             dropped += 1;
             return;
           }
-          const { paperId: _unused, ...facets } = item;
+          const { paperId: _unused, ...rawFacets } = item;
           void _unused;
+          const inferredDomain =
+            rawFacets.inferredDomain ||
+            inferPaperDomain({
+              title: paper.title,
+              abstract: paper.abstract,
+              categories: paper.categories,
+            });
+
+          const facets: PaperFacets = {
+            ...rawFacets,
+            inferredDomain,
+            mechanismQuoteOffset: findQuoteOffset(paper.abstract, rawFacets.mechanismQuote),
+            limitationQuoteOffset: findQuoteOffset(paper.abstract, rawFacets.limitationQuote),
+            license: rawFacets.license || paper.license || "unknown",
+          };
+
           const updated: PaperRecord = {
             ...paper,
+            domain: inferredDomain,
             facets,
             facetModel: callRes.modelUsed,
+            facetSchemaVersion: FACET_SCHEMA_VERSION,
             cachedAt: new Date().toISOString(),
           };
           extracted.push(updated);
@@ -279,12 +367,23 @@ async function extractFacetsBatched(
 
 export async function runResearchPipeline(params: {
   prompt: string;
+  domain?: AiDomainId;
+  allowCrossDomain?: boolean;
   presetKey?: string;
   constraints: IdeaConstraints;
   forceLive?: boolean;
   onProgress?: (message: string) => void;
 }): Promise<IdeaRunResult> {
-  const ideaHash = computeIdeaHash(params.prompt, params.constraints);
+  const autoDetection = detectDomainFromPrompt(params.prompt);
+  const domain: AiDomainId = params.domain || autoDetection.domain;
+  const allowCrossDomain = params.allowCrossDomain ?? true;
+  const domainCfg = getDomainConfig(domain);
+
+  const hashConstraints: IdeaConstraints = {
+    ...params.constraints,
+    mustUse: `${params.constraints.mustUse || ""}|dom:${domain}|xdom:${allowCrossDomain ? 1 : 0}`,
+  };
+  const ideaHash = computeIdeaHash(params.prompt, hashConstraints);
 
   // 1. Check Firestore hash cache unless user explicitly forced a fresh live run
   if (!params.forceLive) {
@@ -298,6 +397,12 @@ export async function runResearchPipeline(params: {
       return {
         ideaId: String(ideaData.id || `idea_${ideaHash}`),
         ideaHash,
+        domain: (ideaData.domain as AiDomainId) || domain,
+        autoDetectedDomain: (ideaData.autoDetectedDomain as AiDomainId) || autoDetection.domain,
+        allowCrossDomain:
+          typeof ideaData.allowCrossDomain === "boolean"
+            ? ideaData.allowCrossDomain
+            : allowCrossDomain,
         prompt: params.prompt,
         presetKey: params.presetKey,
         constraints: params.constraints,
@@ -310,6 +415,7 @@ export async function runResearchPipeline(params: {
         },
         funnel: {
           ...((ideaData.funnel as IdeaRunResult["funnel"]) || {
+            domain,
             queriesExpanded: 0,
             papersRetrieved: 0,
             papersAfterDedupe: 0,
@@ -317,6 +423,7 @@ export async function runResearchPipeline(params: {
             facetsDropped: 0,
             candidatePairsEvaluated: 0,
             goldilocksPairs: 0,
+            crossDomainPairs: 0,
             synthesizedCandidates: cached.combos.length,
             adversaryVetted: cached.combos.length,
             killedCount: killedCombos.length,
@@ -339,33 +446,54 @@ export async function runResearchPipeline(params: {
   const ideaId = sanitizeFirestoreId(`idea_${ideaHash}_${Date.now().toString(36)}`);
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  // 2. Query expansion via Flash-Lite
-  params.onProgress?.("Step 1/5: Expanding 3D research queries with Gemini Flash-Lite...");
-  const expandedQueries = await expandQueries(params.prompt, params.constraints, budgetState);
-
-  // 3. Multi-source retrieval (arXiv 3s queue + S2 + OpenAlex with graceful 429 fallback)
+  // 2. Query expansion via Flash-Lite (domain-aware + cross-domain bridge)
   params.onProgress?.(
-    `Step 2/5: Retrieving 3D papers across arXiv (1 req/3s queue), Semantic Scholar, and OpenAlex (${expandedQueries.length} queries)...`
+    `Step 1/5: Expanding ${domainCfg.label} queries${allowCrossDomain ? " (+ cross-domain bridge)" : ""} with Gemini Flash-Lite...`
   );
-  const retrieval = await retrieveMultiSourcePapers(expandedQueries);
+  const expandedQueries = await expandQueries(
+    params.prompt,
+    domain,
+    allowCrossDomain,
+    params.constraints,
+    budgetState
+  );
 
-  // 4. Batched facet extraction (10/call, cache hit reuse in Firestore `papers`)
+  // 3. Multi-source retrieval (arXiv 3s queue + Semantic Scholar + OpenAlex)
   params.onProgress?.(
-    `Step 3/5: Deduplicated ${retrieval.papers.length} papers — loading cached facets & extracting uncached batches...`
+    `Step 2/5: Retrieving ${domainCfg.label} papers across arXiv (1 req/3s queue), Semantic Scholar, and OpenAlex (${expandedQueries.length} queries)...`
+  );
+  const retrieval = await retrieveMultiSourcePapers(expandedQueries, {
+    domain,
+    allowCrossDomain,
+  });
+
+  // 4. Batched v2 facet extraction (10/call, v2 cache + 7-day staleness check in Firestore `papers`)
+  params.onProgress?.(
+    `Step 3/5: Deduplicated ${retrieval.papers.length} papers — loading v2 cached facets & extracting uncached batches...`
   );
   const { papersWithFacets, droppedCount } = await extractFacetsBatched(
     retrieval.papers,
+    domain,
     budgetState,
     params.onProgress
   );
 
-  // 5. Deterministic pairing: embed whole-paper, mechanism, and limitation separately
+  // Compute domain breakdown across extracted corpus
+  const domainBreakdown: Record<string, number> = {};
+  for (const p of papersWithFacets) {
+    const d = p.facets?.inferredDomain || p.domain || domain;
+    domainBreakdown[d] = (domainBreakdown[d] || 0) + 1;
+  }
+
+  // 5. Deterministic pairing v2: separate whole/mechanism/limitation embeddings + domain Goldilocks + cross-domain bonus
   params.onProgress?.(
-    `Step 4/5: Embedding ${papersWithFacets.length} papers (whole, mechanism, limitation) & ranking Goldilocks pairs...`
+    `Step 4/5: Embedding ${papersWithFacets.length} papers & scoring Goldilocks [${domainCfg.goldilocksMin.toFixed(2)}–${domainCfg.goldilocksMax.toFixed(2)}] + cross-domain pairs...`
   );
   const wholeTexts = papersWithFacets.map((p) => `${p.title}. ${p.abstract.slice(0, 800)}`);
   const mechTexts = papersWithFacets.map((p) => p.facets?.mechanism || p.title);
-  const limTexts = papersWithFacets.map((p) => p.facets?.statedLimitation || p.abstract.slice(0, 400));
+  const limTexts = papersWithFacets.map(
+    (p) => p.facets?.statedLimitation || p.abstract.slice(0, 400)
+  );
 
   const [wholeEmbed, mechEmbed, limEmbed] = await Promise.all([
     embedTextsBatch({
@@ -398,7 +526,13 @@ export async function runResearchPipeline(params: {
     });
   });
 
-  const pairRanking = rankCandidatePairs(papersWithFacets, vectorsByPaperId, 5);
+  const pairRanking = rankCandidatePairs(papersWithFacets, vectorsByPaperId, {
+    maxPairs: 5,
+    goldilocksMin: domainCfg.goldilocksMin,
+    goldilocksMax: domainCfg.goldilocksMax,
+    allowCrossDomain,
+    targetDomain: domain,
+  });
   const topPairsToSynthesize = pairRanking.topPairs.slice(0, 3); // Hard cap: 3 synthesis + 3 adversary = 6 Flash calls!
 
   const retrievedPoolIds = new Set<string>();
@@ -421,33 +555,40 @@ export async function runResearchPipeline(params: {
     topPairsToSynthesize.map(async (pair, idx) => {
       const fA = pair.paperA.facets!;
       const fB = pair.paperB.facets!;
+      const domA = getDomainConfig(pair.paperADomain);
+      const domB = getDomainConfig(pair.paperBDomain);
+      const crossDomainNote = pair.isCrossDomain
+        ? `CROSS-DOMAIN TRANSFER: Paper A (${domA.shortLabel}) mechanism fixes Paper B (${domB.shortLabel}) limitation.`
+        : `Within-domain disjoint sub-communities: ${fA.subCommunity} -> ${fB.subCommunity}.`;
 
       const synthRes = await callGeminiStructured<z.infer<typeof SynthesisSchema>>({
         route: "/api/pipeline/run",
         stage: `combo_synthesis_${idx + 1}`,
         tier: "flash",
         budgetState,
-        systemInstruction:
-          "You are a rigorous 3D graphics & vision research architect. Synthesize a concrete, falsifiable cross-paper combination where Paper A's mechanism addresses Paper B's stated limitation. NEVER claim 'novel' or 'discovery'—frame strictly as a testable candidate lead. Include verbatim mechanismQuoteA and limitationQuoteB from the provided abstracts, a <= 1 day decisive test explicitly naming dataset, metric, and baseline comparison, and numeric kill criteria. Return strict JSON.",
+        systemInstruction: `You are a rigorous AI research architect for ArXynth (${domainCfg.label}). Synthesize a concrete, falsifiable cross-paper combination where Paper A's mechanism addresses Paper B's stated limitation. NEVER claim 'novel' or 'discovery'—frame strictly as a testable candidate lead. Copy mechanismQuoteA and limitationQuoteB verbatim from the provided abstracts. Name a domain-specific benchmark/dataset (${domainCfg.benchmarks.join(", ")}), metric (${domainCfg.metrics.join(", ")}), baseline comparison, <= 1 day compute budget, and numeric kill criteria. Return strict JSON.`,
         prompt: `User Idea: ${params.prompt}
-Constraints: Dataset=${params.constraints.datasetConstraint || "T3Bench/Objaverse/GSO"}, Compute=${params.constraints.computeConstraint || "1x A100 <= 1 day"}, MustUse=${params.constraints.mustUse || "none"}, MustAvoid=${params.constraints.mustAvoid || "none"}.
+Target Domain: ${domainCfg.label}
+${crossDomainNote}
+Constraints: Dataset=${params.constraints.datasetConstraint || domainCfg.benchmarks.slice(0, 3).join("/")}, Compute=${params.constraints.computeConstraint || domainCfg.defaultCompute}, MustUse=${params.constraints.mustUse || "none"}, MustAvoid=${params.constraints.mustAvoid || "none"}.
 
-PAPER A (Mechanism Source):
+PAPER A (Mechanism Source — ${domA.label}):
 ID: ${pair.paperA.id}
 Title: ${pair.paperA.title}
 Mechanism: ${fA.mechanism}
+Architecture/Modality: ${fA.architecture || fA.representation} / ${fA.modality || domA.shortLabel}
 Mechanism Quote: "${fA.mechanismQuote}"
 Abstract: ${pair.paperA.abstract.slice(0, 1200)}
 
-PAPER B (Limitation Target):
+PAPER B (Limitation Target — ${domB.label}):
 ID: ${pair.paperB.id}
 Title: ${pair.paperB.title}
 Stated Limitation: ${fB.statedLimitation}
 Limitation Quote: "${fB.limitationQuote}"
-Dataset/Metric: ${fB.dataset} / ${fB.metric}
+Benchmark/Dataset/Metric: ${fB.benchmark || fB.dataset} / ${fB.metric}
 Abstract: ${pair.paperB.abstract.slice(0, 1200)}
 
-Whole-paper cosine: ${pair.wholePaperCosine} (Goldilocks 0.35-0.75) | Mechanism->Limitation cosine: ${pair.mechLimSimilarity} | Citation disjoint: ${pair.citationDisjoint}`,
+Whole-paper cosine: ${pair.wholePaperCosine} (Goldilocks ${pair.goldilocksBandUsed[0]}–${pair.goldilocksBandUsed[1]}) | Mechanism->Limitation cosine: ${pair.mechLimSimilarity} | Citation disjoint: ${pair.citationDisjoint} | Author disjoint: ${pair.authorDisjoint}`,
         schema: {
           type: "object",
           properties: {
@@ -490,17 +631,23 @@ Whole-paper cosine: ${pair.wholePaperCosine} (Goldilocks 0.35-0.75) | Mechanism-
   // 6b. Parallel Separate Adversary Vetting (Flash calls #4..6) + Novelty Co-Occurrence Checks
   const evaluatedCombos = await Promise.all(
     validSynthesized.map(async ({ pair, idx, fA, fB, synth, synthModelUsed }) => {
+      const domA = getDomainConfig(pair.paperADomain);
+      const domB = getDomainConfig(pair.paperBDomain);
+      const crossDomainJumpLabel = pair.isCrossDomain
+        ? `${domA.shortLabel} → ${domB.shortLabel}`
+        : undefined;
+
       const runAdversary = async (extraWarning = "") =>
         callGeminiStructured<z.infer<typeof AdversarySchema>>({
           route: "/api/pipeline/run",
           stage: `adversary_kill_${idx + 1}`,
           tier: "flash",
           budgetState,
-          systemInstruction:
-            "You are a ruthless adversarial peer reviewer trying to KILL a proposed 3D generation research combination. Look for trivial swaps, hidden prior art inside the retrieved paper pool, or untestable claims. CRITICAL RULE: Every ID in citedPaperIds MUST be copied verbatim from the RETRIEVED PAPER POOL below. Never invent or recall outside paper IDs. Return strict JSON.",
+          systemInstruction: `You are a ruthless adversarial peer reviewer trying to KILL a proposed ${domainCfg.label} research combination. Look for trivial swaps, hidden prior art inside the retrieved paper pool, or untestable claims. CRITICAL RULE: Every ID in citedPaperIds MUST be copied verbatim from the RETRIEVED PAPER POOL below. Never invent or recall outside paper IDs. Return strict JSON.`,
           prompt: `${extraWarning}
 PROPOSED COMBINATION:
 Title: ${synth.title}
+Domain Transfer: ${crossDomainJumpLabel || `${domB.shortLabel} (within-domain)`}
 Paper A: ${pair.paperA.id} (${pair.paperA.title})
 Paper B: ${pair.paperB.id} (${pair.paperB.title})
 Hypothesis: ${synth.hypothesis}
@@ -533,7 +680,7 @@ ${poolSummaryForAdversary}`,
 
       const [advInitial, noveltySearch] = await Promise.all([
         runAdversary(),
-        runNoveltyCoOccurrenceSearch(fA.mechanism, fB.statedLimitation),
+        runNoveltyCoOccurrenceSearch(fA.mechanism, fB.statedLimitation, domain),
       ]);
 
       let advRes = advInitial;
@@ -542,7 +689,6 @@ ${poolSummaryForAdversary}`,
         ? validateCitedPaperIds(parsedAdv.data.citedPaperIds, retrievedPoolIds)
         : { valid: false, validIds: [], invalidIds: ["parse_failed"] };
 
-      // Discard invalid citations and rerun once with explicit correction warning
       if (!parsedAdv?.success || !citationCheck.valid) {
         advRes = await runAdversary(
           `PREVIOUS OUTPUT REJECTED: You cited invalid IDs (${citationCheck.invalidIds.join(", ")}). ONLY cite IDs verbatim from RETRIEVED PAPER POOL.\n`
@@ -583,9 +729,12 @@ ${poolSummaryForAdversary}`,
       }
       if (retrieval.sourceStatus.openAlex.status === "ok") searchedSources.push("OpenAlex");
 
+      const mechQuote = synth.mechanismQuoteA || fA.mechanismQuote;
+      const limQuote = synth.limitationQuoteB || fB.limitationQuote;
+
       const rubric = evaluateRubricAndGates({
-        mechanismQuoteA: synth.mechanismQuoteA || fA.mechanismQuote,
-        limitationQuoteB: synth.limitationQuoteB || fB.limitationQuote,
+        mechanismQuoteA: mechQuote,
+        limitationQuoteB: limQuote,
         wholePaperCosine: pair.wholePaperCosine,
         mechLimSimilarity: pair.mechLimSimilarity,
         citationDisjoint: pair.citationDisjoint,
@@ -593,10 +742,13 @@ ${poolSummaryForAdversary}`,
         cheapestDecisiveTest: synth.cheapestDecisiveTest,
         predictedUpside: synth.predictedUpside,
         killCriteria: synth.killCriteria,
-        datasetMentioned: fB.dataset,
+        datasetMentioned: fB.benchmark || fB.dataset,
         metricMentioned: fB.metric,
         adversary,
         coOccurrenceHits: noveltySearch.coOccurrenceHits,
+        goldilocksMin: pair.goldilocksBandUsed[0],
+        goldilocksMax: pair.goldilocksBandUsed[1],
+        isCrossDomain: pair.isCrossDomain,
       });
 
       const residualRisk = computeResidualNoveltyRisk({
@@ -611,6 +763,11 @@ ${poolSummaryForAdversary}`,
         id: comboId,
         ideaId,
         ideaHash,
+        domain,
+        paperADomain: pair.paperADomain,
+        paperBDomain: pair.paperBDomain,
+        isCrossDomain: pair.isCrossDomain,
+        crossDomainJumpLabel,
         title: sanitizeNoveltyLanguage(synth.title),
         paperAId: pair.paperA.id,
         paperATitle: pair.paperA.title,
@@ -624,11 +781,17 @@ ${poolSummaryForAdversary}`,
         cheapestDecisiveTest: sanitizeNoveltyLanguage(synth.cheapestDecisiveTest),
         experimentSkeleton: sanitizeNoveltyLanguage(synth.experimentSkeleton),
         killCriteria: sanitizeNoveltyLanguage(synth.killCriteria),
-        mechanismQuoteA: synth.mechanismQuoteA || fA.mechanismQuote,
-        limitationQuoteB: synth.limitationQuoteB || fB.limitationQuote,
+        mechanismQuoteA: mechQuote,
+        mechanismQuoteOffsetA:
+          findQuoteOffset(pair.paperA.abstract, mechQuote) || fA.mechanismQuoteOffset,
+        limitationQuoteB: limQuote,
+        limitationQuoteOffsetB:
+          findQuoteOffset(pair.paperB.abstract, limQuote) || fB.limitationQuoteOffset,
         wholePaperCosine: pair.wholePaperCosine,
         mechLimSimilarity: pair.mechLimSimilarity,
         citationDisjoint: pair.citationDisjoint,
+        authorDisjoint: pair.authorDisjoint,
+        pairScoreBreakdown: pair.scoreBreakdown,
         rubric,
         adversary,
         noveltyReport: {
@@ -669,12 +832,16 @@ ${poolSummaryForAdversary}`,
   const runResult: IdeaRunResult = {
     ideaId,
     ideaHash,
+    domain,
+    autoDetectedDomain: autoDetection.domain,
+    allowCrossDomain,
     prompt: params.prompt,
     presetKey: params.presetKey,
     constraints: params.constraints,
     expandedQueries,
     sourceStatus: retrieval.sourceStatus,
     funnel: {
+      domain,
       queriesExpanded: expandedQueries.length,
       papersRetrieved: retrieval.rawCount,
       papersAfterDedupe: retrieval.papers.length,
@@ -682,6 +849,7 @@ ${poolSummaryForAdversary}`,
       facetsDropped: droppedCount,
       candidatePairsEvaluated: pairRanking.allEvaluatedCount,
       goldilocksPairs: pairRanking.goldilocksCount,
+      crossDomainPairs: pairRanking.crossDomainCount,
       synthesizedCandidates: evaluatedCombos.length,
       adversaryVetted: evaluatedCombos.length,
       killedCount: killed.length,
@@ -694,6 +862,7 @@ ${poolSummaryForAdversary}`,
         budgetState.fallbackNotices.length > 0
           ? Array.from(new Set(budgetState.fallbackNotices)).join(" ")
           : undefined,
+      domainBreakdown,
     },
     papers: papersWithFacets.slice(0, 40),
     shippedCombos: shipped,

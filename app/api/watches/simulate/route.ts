@@ -6,8 +6,24 @@ import { listAlerts } from "@/lib/server/firestoreRepo";
 
 export const dynamic = "force-dynamic";
 
+const AI_DOMAIN_ENUM = z.enum([
+  "llms",
+  "genai",
+  "3d",
+  "video",
+  "music_audio",
+  "image",
+  "agents",
+  "multimodal",
+  "speech",
+  "robotics",
+  "ai_systems",
+  "training_evals",
+]);
+
 const SimulateSchema = z.object({
   watchId: z.string().min(1).max(128),
+  domain: AI_DOMAIN_ENUM.optional(),
   comboId: z.string().min(1).max(128),
   comboTitle: z.string().min(2).max(300),
   hypothesisSummary: z.string().min(5).max(1200),
@@ -34,6 +50,7 @@ export async function POST(req: NextRequest) {
     const alert = await classifyPaperAgainstFingerprint({
       route: "/api/watches/simulate",
       watchId: parsed.data.watchId,
+      domain: parsed.data.domain,
       fingerprint: {
         comboId: parsed.data.comboId,
         comboTitle: parsed.data.comboTitle,

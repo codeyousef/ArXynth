@@ -10,8 +10,24 @@ import type { WatchRecord } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+const AI_DOMAIN_ENUM = z.enum([
+  "llms",
+  "genai",
+  "3d",
+  "video",
+  "music_audio",
+  "image",
+  "agents",
+  "multimodal",
+  "speech",
+  "robotics",
+  "ai_systems",
+  "training_evals",
+]);
+
 const CreateWatchSchema = z.object({
   ideaId: z.string().min(1).max(128),
+  domain: AI_DOMAIN_ENUM.optional(),
   label: z.string().min(2).max(200),
   queries: z.array(z.string().min(2).max(200)).min(1).max(20),
   comboIds: z.array(z.string().min(1).max(128)).min(1).max(20),
@@ -31,7 +47,7 @@ const CreateWatchSchema = z.object({
 });
 
 export async function GET() {
-  const [watches, alerts] = await Promise.all([listWatches(30), listAlerts(40)]);
+  const [watches, alerts] = await Promise.all([listWatches(40), listAlerts(40)]);
   return NextResponse.json({ watches, alerts });
 }
 
@@ -49,6 +65,7 @@ export async function POST(req: NextRequest) {
     const watch: WatchRecord = {
       id: sanitizeFirestoreId(`watch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
       ideaId: sanitizeFirestoreId(parsed.data.ideaId),
+      domain: parsed.data.domain,
       label: parsed.data.label,
       queries: parsed.data.queries,
       comboIds: parsed.data.comboIds.map((c) => sanitizeFirestoreId(c)),

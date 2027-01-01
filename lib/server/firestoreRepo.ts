@@ -1,25 +1,29 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   setDoc,
+  updateDoc,
   where,
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "../firebase";
 import { createEmptyBudgetCounter, getPacificDateKey } from "../budget";
-import type {
-  AlertRecord,
-  BudgetCounterRecord,
-  ComboRecord,
-  IdeaRunResult,
-  LlmCallLogRecord,
-  PaperRecord,
-  WatchRecord,
+import {
+  FACET_SCHEMA_VERSION,
+  type AlertRecord,
+  type BudgetCounterRecord,
+  type ComboRecord,
+  type IdeaRunResult,
+  type LlmCallLogRecord,
+  type PaperRecord,
+  type WatchRecord,
 } from "../types";
+
+export const PAPER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7-day stale refresh policy
 
 export function sanitizeFirestoreId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
@@ -31,12 +35,21 @@ function truncateStr(val: string | undefined, maxLen: number, fallback = ""): st
   return s.length > maxLen ? s.slice(0, maxLen) : s;
 }
 
+export function isPaperCacheFresh(paper: PaperRecord | null, nowMs = Date.now()): boolean {
+  if (!paper) return false;
+  if (!paper.facets?.mechanism || !paper.facets.statedLimitation) return false;
+  if (paper.facetSchemaVersion !== FACET_SCHEMA_VERSION) return false;
+  const cachedMs = Date.parse(paper.cachedAt || "");
+  if (Number.isNaN(cachedMs)) return false;
+  return nowMs - cachedMs < PAPER_CACHE_TTL_MS;
+}
+
 function sanitizePaperPayload(paper: PaperRecord): Record<string, unknown> {
   const id = sanitizeFirestoreId(paper.id);
   const payload: Record<string, unknown> = {
     id,
-    title: truncateStr(paper.title, 500, "Untitled 3D Paper"),
-    abstract: truncateStr(paper.abstract, 6000, "Abstract unavailable for this arXiv entry."),
+    title: truncateStr(paper.title, 500, "Untitled AI Paper"),
+    abstract: truncateStr(paper.abstract, 6000, "Abstract unavailable for this entry."),
     authors: (paper.authors ?? []).slice(0, 40).map((a) => truncateStr(a, 120)),
     publishedDate: truncateStr(paper.publishedDate, 40, "2026-01-01"),
     source: paper.source,
@@ -47,8 +60,17 @@ function sanitizePaperPayload(paper: PaperRecord): Record<string, unknown> {
     cachedAt: truncateStr(paper.cachedAt || new Date().toISOString(), 64),
   };
   if (paper.arxivId) payload.arxivId = truncateStr(paper.arxivId, 64);
+  if (paper.doi) payload.doi = truncateStr(paper.doi, 120);
+  if (paper.s2PaperId) payload.s2PaperId = truncateStr(paper.s2PaperId, 80);
+  if (paper.openAlexId) payload.openAlexId = truncateStr(paper.openAlexId, 80);
+  if (paper.domain) payload.domain = truncateStr(paper.domain, 40);
+  if (paper.codeUrl) payload.codeUrl = truncateStr(paper.codeUrl, 500);
+  if (paper.license) payload.license = truncateStr(paper.license, 80);
   if (paper.facets) payload.facets = paper.facets;
   if (paper.facetModel) payload.facetModel = truncateStr(paper.facetModel, 80);
+  if (paper.facetSchemaVersion) {
+    payload.facetSchemaVersion = truncateStr(paper.facetSchemaVersion, 16);
+  }
   return payload;
 }
 
@@ -80,7 +102,7 @@ export async function saveCombo(combo: ComboRecord): Promise<void> {
     id,
     ideaId: sanitizeFirestoreId(combo.ideaId),
     ideaHash: sanitizeFirestoreId(combo.ideaHash),
-    title: truncateStr(combo.title, 300, "Candidate 3D Combination"),
+    title: truncateStr(combo.title, 300, "Candidate AI Research Combination"),
     paperAId: truncateStr(combo.paperAId, 128, "paper_a"),
     paperATitle: truncateStr(combo.paperATitle, 500, "Paper A"),
     paperBId: truncateStr(combo.paperBId, 128, "paper_b"),
@@ -105,10 +127,36 @@ export async function saveCombo(combo: ComboRecord): Promise<void> {
     createdAt: truncateStr(combo.createdAt || new Date().toISOString(), 64),
   };
 
+  if (combo.domain) payload.domain = truncateStr(combo.domain, 40);
+  if (combo.paperADomain) payload.paperADomain = truncateStr(combo.paperADomain, 40);
+  if (combo.paperBDomain) payload.paperBDomain = truncateStr(combo.paperBDomain, 40);
+  if (typeof combo.isCrossDomain === "boolean") payload.isCrossDomain = combo.isCrossDomain;
+  if (combo.crossDomainJumpLabel) {
+    payload.crossDomainJumpLabel = truncateStr(combo.crossDomainJumpLabel, 100);
+  }
+  if (combo.paperAUrl) payload.paperAUrl = truncateStr(combo.paperAUrl, 500);
+  if (combo.paperBUrl) payload.paperBUrl = truncateStr(combo.paperBUrl, 500);
+  if (combo.mechanismQuoteOffsetA) payload.mechanismQuoteOffsetA = combo.mechanismQuoteOffsetA;
+  if (combo.limitationQuoteOffsetB) payload.limitationQuoteOffsetB = combo.limitationQuoteOffsetB;
+  if (typeof combo.authorDisjoint === "boolean") payload.authorDisjoint = combo.authorDisjoint;
+  if (combo.pairScoreBreakdown) payload.pairScoreBreakdown = combo.pairScoreBreakdown;
+
   try {
     await setDoc(doc(db, "combos", id), payload);
   } catch (err) {
     console.warn("Firestore saveCombo warning:", err instanceof Error ? err.message : String(err));
+  }
+}
+
+export async function getComboById(comboId: string): Promise<ComboRecord | null> {
+  const id = sanitizeFirestoreId(comboId);
+  try {
+    const snap = await getDoc(doc(db, "combos", id));
+    if (!snap.exists()) return null;
+    return snap.data() as ComboRecord;
+  } catch (err) {
+    console.warn("Firestore getComboById warning:", err instanceof Error ? err.message : String(err));
+    return null;
   }
 }
 
@@ -118,7 +166,8 @@ export async function saveIdeaRun(run: IdeaRunResult): Promise<void> {
   const payload: Record<string, unknown> = {
     id,
     ideaHash: sanitizeFirestoreId(run.ideaHash),
-    prompt: truncateStr(run.prompt, 1000, "3D generation research idea"),
+    domain: truncateStr(run.domain, 40, "llms"),
+    prompt: truncateStr(run.prompt, 1000, "AI research idea"),
     datasetConstraint: truncateStr(run.constraints.datasetConstraint, 200),
     computeConstraint: truncateStr(run.constraints.computeConstraint, 200),
     mustUse: truncateStr(run.constraints.mustUse, 200),
@@ -133,6 +182,12 @@ export async function saveIdeaRun(run: IdeaRunResult): Promise<void> {
     updatedAt: truncateStr(now, 64),
   };
   if (run.presetKey) payload.presetKey = truncateStr(run.presetKey, 64);
+  if (run.autoDetectedDomain) {
+    payload.autoDetectedDomain = truncateStr(run.autoDetectedDomain, 40);
+  }
+  if (typeof run.allowCrossDomain === "boolean") {
+    payload.allowCrossDomain = run.allowCrossDomain;
+  }
 
   try {
     await setDoc(doc(db, "ideas", id), payload);
@@ -244,7 +299,8 @@ export async function saveWatch(watch: WatchRecord): Promise<WatchRecord> {
   const payload: WatchRecord = {
     id,
     ideaId: sanitizeFirestoreId(watch.ideaId),
-    label: truncateStr(watch.label, 200, "3D Research Watch"),
+    ...(watch.domain ? { domain: watch.domain } : {}),
+    label: truncateStr(watch.label, 200, "AI Research Watch"),
     queries: (watch.queries ?? []).slice(0, 20).map((q) => truncateStr(q, 200)),
     comboIds: (watch.comboIds ?? []).slice(0, 20).map((c) => sanitizeFirestoreId(c)),
     fingerprints: (watch.fingerprints ?? []).slice(0, 20),
@@ -263,7 +319,35 @@ export async function saveWatch(watch: WatchRecord): Promise<WatchRecord> {
   return payload;
 }
 
-export async function listWatches(maxItems = 30): Promise<WatchRecord[]> {
+export async function updateWatchActive(
+  watchId: string,
+  active: boolean
+): Promise<WatchRecord | null> {
+  const id = sanitizeFirestoreId(watchId);
+  try {
+    const ref = doc(db, "watches", id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    await updateDoc(ref, { active: Boolean(active) });
+    return { ...(snap.data() as WatchRecord), active: Boolean(active) };
+  } catch (err) {
+    console.warn("Firestore updateWatchActive warning:", err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+export async function deleteWatchById(watchId: string): Promise<boolean> {
+  const id = sanitizeFirestoreId(watchId);
+  try {
+    await deleteDoc(doc(db, "watches", id));
+    return true;
+  } catch (err) {
+    console.warn("Firestore deleteWatchById warning:", err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+export async function listWatches(maxItems = 40): Promise<WatchRecord[]> {
   try {
     const q = query(collection(db, "watches"), where("active", "in", [true, false]), limit(maxItems));
     const snap = await getDocs(q);
@@ -281,10 +365,11 @@ export async function saveAlert(alert: AlertRecord): Promise<AlertRecord> {
   const payload: AlertRecord = {
     id,
     watchId: sanitizeFirestoreId(alert.watchId),
+    ...(alert.domain ? { domain: alert.domain } : {}),
     comboId: sanitizeFirestoreId(alert.comboId),
     comboTitle: truncateStr(alert.comboTitle, 300, "Watched Combination"),
     paperId: truncateStr(alert.paperId, 128, "paper_new"),
-    paperTitle: truncateStr(alert.paperTitle, 500, "Arriving 3D Paper"),
+    paperTitle: truncateStr(alert.paperTitle, 500, "Arriving AI Paper"),
     paperUrl: truncateStr(alert.paperUrl, 500, "https://arxiv.org"),
     classification: alert.classification,
     evidenceQuote: truncateStr(alert.evidenceQuote, 1500, "Quoted evidence unavailable."),
@@ -300,7 +385,7 @@ export async function saveAlert(alert: AlertRecord): Promise<AlertRecord> {
   return payload;
 }
 
-export async function listAlerts(maxItems = 40): Promise<AlertRecord[]> {
+export async function listAlerts(maxItems = 50): Promise<AlertRecord[]> {
   try {
     const q = query(
       collection(db, "alerts"),

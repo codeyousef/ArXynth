@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import { getDomainConfig } from "@/lib/domains";
 import type { ComboRecord, FunnelStats, SourceStatusSummary } from "@/lib/types";
 
 interface PipelineFunnelProps {
@@ -19,12 +20,37 @@ export default function PipelineFunnel({
 }: PipelineFunnelProps) {
   const [showKilled, setShowKilled] = useState(false);
 
+  const domainCfg = getDomainConfig(funnel.domain);
+  const domainEntries = Object.entries(funnel.domainBreakdown || {}).sort(
+    (a, b) => b[1] - a[1]
+  );
+
   const stages = [
-    { label: "Papers Retrieved", value: funnel.papersAfterDedupe, sub: `${funnel.queriesExpanded} queries` },
-    { label: "Facets Cached", value: funnel.facetsExtracted, sub: `${funnel.facetsDropped} dropped` },
-    { label: "Goldilocks Pairs", value: funnel.goldilocksPairs, sub: `of ${funnel.candidatePairsEvaluated} pairs` },
-    { label: "Killed by Gates", value: funnel.killedCount, sub: "trivial / untestable" },
-    { label: "Shipped Leads", value: funnel.shippedCount, sub: "score > 65 / max 3" },
+    {
+      label: "Papers Retrieved",
+      value: funnel.papersAfterDedupe,
+      sub: `${funnel.queriesExpanded} queries (${funnel.papersRetrieved} raw)`,
+    },
+    {
+      label: "Facets v2 Cached",
+      value: funnel.facetsExtracted,
+      sub: `${funnel.facetsDropped} dropped`,
+    },
+    {
+      label: "Goldilocks Pairs",
+      value: funnel.goldilocksPairs,
+      sub: `${funnel.crossDomainPairs ?? 0} cross-domain · of ${funnel.candidatePairsEvaluated}`,
+    },
+    {
+      label: "Killed by Gates",
+      value: funnel.killedCount,
+      sub: "trivial / untestable",
+    },
+    {
+      label: "Shipped Leads",
+      value: funnel.shippedCount,
+      sub: "score > 65 / max 3",
+    },
   ];
 
   return (
@@ -51,7 +77,7 @@ export default function PipelineFunnel({
           ))}
         </div>
 
-        {/* Source Status & Budget Summary (clean unboxed text metadata) */}
+        {/* Source Status & Budget Summary */}
         <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-slate-400">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-slate-300 font-medium">Sources:</span>
@@ -98,27 +124,46 @@ export default function PipelineFunnel({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            <span>{funnel.fromCache ? "Source: Precomputed / Cached" : "Source: Live Gemini Run"}</span>
+            <span className={funnel.fromCache ? "text-amber-300" : "text-[#60A5FA]"}>
+              {funnel.fromCache ? "Mode: Precomputed / Cached" : "Mode: Live Gemini Run"}
+            </span>
             <span aria-hidden="true">·</span>
-            <span>Flash calls: {funnel.flashCallsUsed}/6</span>
+            <span>Domain: {domainCfg.shortLabel}</span>
             <span aria-hidden="true">·</span>
-            <span>Lite calls: {funnel.liteCallsUsed}</span>
+            <span>Flash: {funnel.flashCallsUsed}/6</span>
+            <span aria-hidden="true">·</span>
+            <span>Lite: {funnel.liteCallsUsed}</span>
             <span aria-hidden="true">·</span>
             <span>Embeds: {funnel.embedCallsUsed}</span>
           </div>
         </div>
 
+        {/* Per-Domain Corpus Distribution & Expanded Queries */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-t border-[#1E2942] pt-3 text-xs text-slate-400">
+          {expandedQueries.length > 0 && (
+            <div>
+              <span className="text-slate-300 font-medium mr-2">Expanded queries:</span>
+              <span>{expandedQueries.join("  /  ")}</span>
+            </div>
+          )}
+
+          {domainEntries.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono tabular-nums shrink-0">
+              <span className="text-slate-300 font-sans font-medium">Corpus mix:</span>
+              {domainEntries.slice(0, 5).map(([domId, count]) => (
+                <span key={domId} className="text-slate-300">
+                  {getDomainConfig(domId).shortLabel}:{" "}
+                  <strong className="text-white">{count}</strong>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
         {funnel.fallbackNotice && (
-          <p className="text-xs text-slate-300 border-t border-[#1E2942] pt-3">
+          <p className="text-xs text-amber-200 border-t border-[#1E2942] pt-3">
             {funnel.fallbackNotice}
           </p>
-        )}
-
-        {expandedQueries.length > 0 && (
-          <div className="text-xs text-slate-400 border-t border-[#1E2942] pt-3">
-            <span className="text-slate-300 font-medium mr-2">Expanded queries:</span>
-            <span>{expandedQueries.join("  /  ")}</span>
-          </div>
         )}
 
         {/* Killed Combos Ledger */}

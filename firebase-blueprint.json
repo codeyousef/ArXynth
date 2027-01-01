@@ -2,11 +2,14 @@
   "entities": {
     "Idea": {
       "title": "Idea",
-      "description": "A user-submitted 3D generation research idea with optional constraints and cached run hash.",
+      "description": "A user-submitted AI research idea across 12 domains with optional constraints and cached run hash.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ideaHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "maxLength": 40 },
+        "autoDetectedDomain": { "type": "string", "maxLength": 40 },
+        "allowCrossDomain": { "type": "boolean" },
         "prompt": { "type": "string", "minLength": 5, "maxLength": 1000 },
         "presetKey": { "type": "string", "maxLength": 64 },
         "datasetConstraint": { "type": "string", "maxLength": 200 },
@@ -24,11 +27,15 @@
     },
     "Paper": {
       "title": "Paper",
-      "description": "A retrieved 3D generation paper cached by canonical paper ID with extracted structured facets.",
+      "description": "A retrieved AI research paper cached by canonical paper ID with v2 structured facets and quote offsets.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "arxivId": { "type": "string", "maxLength": 64 },
+        "doi": { "type": "string", "maxLength": 128 },
+        "s2PaperId": { "type": "string", "maxLength": 128 },
+        "openAlexId": { "type": "string", "maxLength": 128 },
+        "domain": { "type": "string", "maxLength": 40 },
         "title": { "type": "string", "minLength": 2, "maxLength": 500 },
         "abstract": { "type": "string", "minLength": 10, "maxLength": 6000 },
         "authors": { "type": "array" },
@@ -38,25 +45,35 @@
         "categories": { "type": "array" },
         "citationCount": { "type": "number" },
         "references": { "type": "array" },
+        "codeUrl": { "type": "string", "maxLength": 500 },
+        "license": { "type": "string", "maxLength": 120 },
         "facets": { "type": "object" },
         "facetModel": { "type": "string", "maxLength": 80 },
+        "facetSchemaVersion": { "type": "string", "maxLength": 24 },
         "cachedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "title", "abstract", "source", "url", "cachedAt"]
     },
     "Combo": {
       "title": "Combo",
-      "description": "A cross-paper research combination scored by deterministic rubric gates and adversarial novelty vetting.",
+      "description": "A cross-paper or cross-domain AI research combination scored by deterministic rubric gates and adversarial novelty vetting.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ideaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ideaHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "maxLength": 40 },
+        "paperADomain": { "type": "string", "maxLength": 40 },
+        "paperBDomain": { "type": "string", "maxLength": 40 },
+        "isCrossDomain": { "type": "boolean" },
+        "crossDomainJumpLabel": { "type": "string", "maxLength": 120 },
         "title": { "type": "string", "minLength": 3, "maxLength": 300 },
         "paperAId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "paperATitle": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "paperAUrl": { "type": "string", "maxLength": 500 },
         "paperBId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "paperBTitle": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "paperBUrl": { "type": "string", "maxLength": 500 },
         "hypothesis": { "type": "string", "minLength": 10, "maxLength": 2500 },
         "whyAuthorsMissedIt": { "type": "string", "minLength": 10, "maxLength": 2000 },
         "predictedUpside": { "type": "string", "minLength": 5, "maxLength": 1000 },
@@ -64,10 +81,14 @@
         "experimentSkeleton": { "type": "string", "minLength": 5, "maxLength": 2500 },
         "killCriteria": { "type": "string", "minLength": 5, "maxLength": 1000 },
         "mechanismQuoteA": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "mechanismQuoteOffsetA": { "type": "object" },
         "limitationQuoteB": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "limitationQuoteOffsetB": { "type": "object" },
         "wholePaperCosine": { "type": "number" },
         "mechLimSimilarity": { "type": "number" },
         "citationDisjoint": { "type": "boolean" },
+        "authorDisjoint": { "type": "boolean" },
+        "pairScoreBreakdown": { "type": "object" },
         "rubric": { "type": "object" },
         "adversary": { "type": "object" },
         "noveltyReport": { "type": "object" },
@@ -80,11 +101,12 @@
     },
     "Watch": {
       "title": "Watch",
-      "description": "A saved watch monitoring newly published arXiv 3D generation papers against saved combo fingerprints.",
+      "description": "A saved watch monitoring newly published AI papers across domains against saved combo fingerprints.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ideaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "maxLength": 40 },
         "label": { "type": "string", "minLength": 2, "maxLength": 200 },
         "queries": { "type": "array" },
         "comboIds": { "type": "array" },
@@ -103,6 +125,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "watchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "maxLength": 40 },
         "comboId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "comboTitle": { "type": "string", "maxLength": 300 },
         "paperId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -156,19 +179,19 @@
   "firestore": {
     "/ideas/{ideaId}": {
       "schema": { "$ref": "#/entities/Idea" },
-      "description": "Research idea runs and funnel summaries cached by idea hash."
+      "description": "Research idea runs and funnel summaries cached by idea hash across all 12 AI domains."
     },
     "/papers/{paperId}": {
       "schema": { "$ref": "#/entities/Paper" },
-      "description": "Retrieved 3D generation papers and cached structured facets keyed by canonical paper ID."
+      "description": "Retrieved AI research papers and cached v2 structured facets keyed by canonical paper ID."
     },
     "/combos/{comboId}": {
       "schema": { "$ref": "#/entities/Combo" },
-      "description": "Cross-paper combinations with rubric scores, evidence quotes, and adversarial novelty vetting."
+      "description": "Cross-paper and cross-domain combinations with rubric scores, evidence quote offsets, and adversarial novelty vetting."
     },
     "/watches/{watchId}": {
       "schema": { "$ref": "#/entities/Watch" },
-      "description": "Saved watch configurations with combo fingerprints for continuous new-paper checks."
+      "description": "Saved watch configurations grouped by domain with combo fingerprints for continuous new-paper checks."
     },
     "/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/Alert" },

@@ -6,11 +6,28 @@ import { getTodayBudgetCounter } from "@/lib/server/firestoreRepo";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
+const AI_DOMAIN_ENUM = z.enum([
+  "llms",
+  "genai",
+  "3d",
+  "video",
+  "music_audio",
+  "image",
+  "agents",
+  "multimodal",
+  "speech",
+  "robotics",
+  "ai_systems",
+  "training_evals",
+]);
+
 const RunPipelineSchema = z.object({
   prompt: z
     .string()
-    .min(5, "Please describe a 3D generation research idea (at least 5 characters).")
+    .min(5, "Please describe an AI research idea (at least 5 characters).")
     .max(1000),
+  domain: AI_DOMAIN_ENUM.optional(),
+  allowCrossDomain: z.boolean().optional().default(true),
   presetKey: z.string().max(64).optional(),
   forceLive: z.boolean().optional(),
   constraints: z
@@ -65,9 +82,11 @@ export async function POST(req: NextRequest) {
         }, 5000);
 
         try {
-          send({ type: "progress", message: "Starting live Gemini + arXiv pipeline..." });
+          send({ type: "progress", message: "Starting live ArXynth Gemini + multi-source pipeline..." });
           const result = await runResearchPipeline({
             prompt: parsed.data.prompt,
+            domain: parsed.data.domain,
+            allowCrossDomain: parsed.data.allowCrossDomain,
             presetKey: parsed.data.presetKey,
             constraints: parsed.data.constraints,
             forceLive: parsed.data.forceLive ?? true,
@@ -99,10 +118,11 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Standard JSON response for non-streaming API / curl callers
   try {
     const result = await runResearchPipeline({
       prompt: parsed.data.prompt,
+      domain: parsed.data.domain,
+      allowCrossDomain: parsed.data.allowCrossDomain,
       presetKey: parsed.data.presetKey,
       constraints: parsed.data.constraints,
       forceLive: parsed.data.forceLive ?? true,

@@ -1,21 +1,44 @@
+import type { AiDomainId } from "./domains";
+
 export type PaperSource = "arxiv" | "semantic_scholar" | "openalex";
+
+export const FACET_SCHEMA_VERSION = "v2";
+
+export interface QuoteOffset {
+  start: number;
+  end: number;
+  exactMatch: boolean;
+}
 
 export interface PaperFacets {
   problem: string;
   mechanism: string;
   mechanismQuote: string;
+  mechanismQuoteOffset?: QuoteOffset;
   representation: string;
+  modality?: string;
+  architecture?: string;
   dataset: string;
+  benchmark?: string;
   metric: string;
   statedLimitation: string;
   limitationQuote: string;
+  limitationQuoteOffset?: QuoteOffset;
+  compute?: string;
+  latency?: string;
   codeAvailability: "public" | "partial" | "none" | "unknown";
+  license?: string;
   subCommunity: string;
+  inferredDomain?: AiDomainId;
 }
 
 export interface PaperRecord {
   id: string;
   arxivId?: string;
+  doi?: string;
+  s2PaperId?: string;
+  openAlexId?: string;
+  domain?: AiDomainId;
   title: string;
   abstract: string;
   authors: string[];
@@ -25,8 +48,11 @@ export interface PaperRecord {
   categories: string[];
   citationCount: number;
   references: string[];
+  codeUrl?: string;
+  license?: string;
   facets?: PaperFacets;
   facetModel?: string;
+  facetSchemaVersion?: string;
   cachedAt: string;
 }
 
@@ -44,17 +70,33 @@ export interface SourceStatusSummary {
   degradedToArxivOnly: boolean;
 }
 
+export interface PairScoreBreakdown {
+  mechLimComponent: number;
+  goldilocksComponent: number;
+  citationDisjointComponent: number;
+  authorDisjointComponent: number;
+  subCommunityComponent: number;
+  crossDomainBonus: number;
+  totalPairScore: number;
+}
+
 export interface CandidatePair {
   pairId: string;
   paperA: PaperRecord;
   paperB: PaperRecord;
+  paperADomain: AiDomainId;
+  paperBDomain: AiDomainId;
+  isCrossDomain: boolean;
   wholePaperCosine: number;
   mechLimSimilarity: number;
   inGoldilocksBand: boolean;
+  goldilocksBandUsed: [number, number];
   citationDisjoint: boolean;
+  authorDisjoint: boolean;
   sharedCitationOverlap: number;
   subCommunityDisjoint: boolean;
   compositePairScore: number;
+  scoreBreakdown: PairScoreBreakdown;
 }
 
 export interface RubricBreakdown {
@@ -64,6 +106,7 @@ export interface RubricBreakdown {
   goldilocks: number; // /15
   disjointness: number; // /10
   upside: number; // /10
+  crossDomainBonus?: number; // +0..4 non-gate bonus capped at 100 total
   total: number; // /100
   gates: {
     quotedEvidenceBothSides: boolean;
@@ -120,6 +163,11 @@ export interface ComboRecord {
   id: string;
   ideaId: string;
   ideaHash: string;
+  domain?: AiDomainId;
+  paperADomain?: AiDomainId;
+  paperBDomain?: AiDomainId;
+  isCrossDomain?: boolean;
+  crossDomainJumpLabel?: string;
   title: string;
   paperAId: string;
   paperATitle: string;
@@ -134,10 +182,14 @@ export interface ComboRecord {
   experimentSkeleton: string;
   killCriteria: string;
   mechanismQuoteA: string;
+  mechanismQuoteOffsetA?: QuoteOffset;
   limitationQuoteB: string;
+  limitationQuoteOffsetB?: QuoteOffset;
   wholePaperCosine: number;
   mechLimSimilarity: number;
   citationDisjoint: boolean;
+  authorDisjoint?: boolean;
+  pairScoreBreakdown?: PairScoreBreakdown;
   rubric: RubricBreakdown;
   adversary: AdversaryReport;
   noveltyReport: NoveltyReport;
@@ -148,6 +200,7 @@ export interface ComboRecord {
 }
 
 export interface FunnelStats {
+  domain?: AiDomainId;
   queriesExpanded: number;
   papersRetrieved: number;
   papersAfterDedupe: number;
@@ -155,6 +208,7 @@ export interface FunnelStats {
   facetsDropped: number;
   candidatePairsEvaluated: number;
   goldilocksPairs: number;
+  crossDomainPairs?: number;
   synthesizedCandidates: number;
   adversaryVetted: number;
   killedCount: number;
@@ -164,6 +218,7 @@ export interface FunnelStats {
   embedCallsUsed: number;
   fromCache: boolean;
   fallbackNotice?: string;
+  domainBreakdown?: Record<string, number>;
 }
 
 export interface IdeaConstraints {
@@ -176,6 +231,9 @@ export interface IdeaConstraints {
 export interface IdeaRunResult {
   ideaId: string;
   ideaHash: string;
+  domain: AiDomainId;
+  autoDetectedDomain?: AiDomainId;
+  allowCrossDomain?: boolean;
   prompt: string;
   presetKey?: string;
   constraints: IdeaConstraints;
@@ -201,6 +259,7 @@ export interface ComboFingerprint {
 export interface WatchRecord {
   id: string;
   ideaId: string;
+  domain?: AiDomainId;
   label: string;
   queries: string[];
   comboIds: string[];
@@ -220,6 +279,7 @@ export type AlertClassification =
 export interface AlertRecord {
   id: string;
   watchId: string;
+  domain?: AiDomainId;
   comboId: string;
   comboTitle: string;
   paperId: string;
@@ -260,6 +320,10 @@ export interface BudgetCounterRecord {
 
 export interface BacktestData {
   id: string;
+  domain: AiDomainId;
+  domainLabel: string;
+  isCrossDomainBridge?: boolean;
+  status: "pass" | "fail";
   title: string;
   cutoffDate: string;
   heldOutPaper: {
@@ -271,6 +335,7 @@ export interface BacktestData {
   };
   sourcePaperA: {
     arxivId: string;
+    domainLabel?: string;
     title: string;
     publishedDate: string;
     url: string;
@@ -278,6 +343,7 @@ export interface BacktestData {
   };
   sourcePaperB: {
     arxivId: string;
+    domainLabel?: string;
     title: string;
     publishedDate: string;
     url: string;

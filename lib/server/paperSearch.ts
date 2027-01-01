@@ -1,3 +1,4 @@
+import { getDomainConfig, inferPaperDomain, type AiDomainId } from "../domains";
 import type {
   NoveltySearchRecord,
   PaperRecord,
@@ -10,6 +11,18 @@ import { sanitizeFirestoreId } from "./firestoreRepo";
 let lastArxivRequestMs = 0;
 let arxivQueueTail: Promise<void> = Promise.resolve();
 
+const ALL_AI_ARXIV_CATEGORIES = [
+  "cs.AI",
+  "cs.LG",
+  "cs.CL",
+  "cs.CV",
+  "cs.GR",
+  "cs.SD",
+  "eess.AS",
+  "cs.RO",
+  "cs.DC",
+];
+
 async function enqueueArxivFetch(url: string): Promise<Response> {
   const run = async (): Promise<Response> => {
     const now = Date.now();
@@ -19,7 +32,7 @@ async function enqueueArxivFetch(url: string): Promise<Response> {
     }
     lastArxivRequestMs = Date.now();
     return fetch(url, {
-      headers: { "User-Agent": "ResearchCombiner/1.0 (3D-Generation-Discovery-Tool)" },
+      headers: { "User-Agent": "ArXynth/2.0 (AI-Cross-Paper-Research-Combiner)" },
       signal: AbortSignal.timeout(15000),
     });
   };
@@ -43,7 +56,24 @@ function decodeXmlEntities(text: string): string {
     .trim();
 }
 
-export function parseArxivAtomXml(xml: string): PaperRecord[] {
+export function extractCodeUrl(text: string): string | undefined {
+  const match = text.match(
+    /https?:\/\/(?:github\.com|gitlab\.com|huggingface\.co)\/[a-zA-Z0-9_.\-/]+/i
+  );
+  if (!match) return undefined;
+  return match[0].replace(/[.,;)\]]+$/, "");
+}
+
+function normalizeDoi(doi?: string | null): string | undefined {
+  if (!doi) return undefined;
+  const cleaned = doi
+    .trim()
+    .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")
+    .toLowerCase();
+  return cleaned.length >= 5 ? cleaned : undefined;
+}
+
+export function parseArxivAtomXml(xml: string, fallbackDomain?: AiDomainId): PaperRecord[] {
   const entries = xml.split("<entry>").slice(1);
   const now = new Date().toISOString();
   const results: PaperRecord[] = [];
@@ -56,6 +86,7 @@ export function parseArxivAtomXml(xml: string): PaperRecord[] {
     const titleRaw = (entry.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "";
     const summaryRaw = (entry.match(/<summary>([\s\S]*?)<\/summary>/) || [])[1] || "";
     const publishedRaw = (entry.match(/<published>([^<]+)<\/published>/) || [])[1] || "";
+    const doiRaw = (entry.match(/<arxiv:doi[^>]*>([^<]+)<\/arxiv:doi>/) || [])[1] || "";
 
     const authors: string[] = [];
     const authorRegex = /<author>[\s\S]*?<name>([^<]+)<\/name>[\s\S]*?<\/author>/g;
@@ -76,9 +107,19 @@ export function parseArxivAtomXml(xml: string): PaperRecord[] {
     if (!title || abstract.length < 20) continue;
 
     const canonicalId = sanitizeFirestoreId(`arxiv_${baseArxivId || title.slice(0, 30)}`);
+    const codeUrl = extractCodeUrl(abstract);
+    const inferredDomain = inferPaperDomain({
+      title,
+      abstract,
+      categories,
+      domain: undefined,
+    });
+
     results.push({
       id: canonicalId,
       arxivId: baseArxivId || undefined,
+      doi: normalizeDoi(doiRaw),
+      domain: inferredDomain || fallbackDomain,
       title,
       abstract,
       authors: authors.slice(0, 20),
@@ -88,6 +129,7 @@ export function parseArxivAtomXml(xml: string): PaperRecord[] {
       categories: categories.slice(0, 10),
       citationCount: 0,
       references: [],
+      codeUrl,
       cachedAt: now,
     });
   }
@@ -99,27 +141,40 @@ const ARXIV_STOPWORDS = new Set([
   "the", "and", "for", "with", "from", "without", "using", "via", "into", "over",
   "under", "per", "one", "day", "fast", "cleaner", "better", "real", "time", "zero",
   "shot", "pretraining", "training", "optimization", "methods", "approach", "model",
+  "quality", "loss", "same", "cheaper", "faster", "reliable", "editable",
 ]);
 
-function buildArxivSearchQuery(terms: string[], useOrForExtras = false): string {
-  if (terms.length === 0) return "(cat:cs.CV+OR+cat:cs.GR)+AND+all:3D";
+function buildArxivSearchQuery(
+  terms: string[],
+  categories: string[],
+  useOrForExtras = false
+): string {
+  const catList = categories.length > 0 ? categories : ALL_AI_ARXIV_CATEGORIES;
+  const catClause = `(${catList.map((c) => `cat:${encodeURIComponent(c)}`).join("+OR+")})`;
+
+  if (terms.length === 0) return `${catClause}+AND+all:learning`;
   if (!useOrForExtras) {
-    const core = terms.slice(0, 3).map((t) => `all:${encodeURIComponent(t)}`).join("+AND+");
-    return `(cat:cs.CV+OR+cat:cs.GR+OR+cat:cs.LG)+AND+(${core})`;
+    const core = terms
+      .slice(0, 3)
+      .map((t) => `all:${encodeURIComponent(t)}`)
+      .join("+AND+");
+    return `${catClause}+AND+(${core})`;
   }
-  const anchor = terms.find((t) => t.toLowerCase() === "3d") || terms[0];
-  const rest = terms.filter((t) => t !== anchor).slice(0, 3);
+  const anchor = terms[0];
+  const rest = terms.slice(1, 4);
   if (rest.length === 0) {
-    return `(cat:cs.CV+OR+cat:cs.GR+OR+cat:cs.LG)+AND+all:${encodeURIComponent(anchor)}`;
+    return `${catClause}+AND+all:${encodeURIComponent(anchor)}`;
   }
   const orClause = rest.map((t) => `all:${encodeURIComponent(t)}`).join("+OR+");
-  return `(cat:cs.CV+OR+cat:cs.GR+OR+cat:cs.LG)+AND+all:${encodeURIComponent(anchor)}+AND+(${orClause})`;
+  return `${catClause}+AND+all:${encodeURIComponent(anchor)}+AND+(${orClause})`;
 }
 
 export async function searchArxiv(
   queryText: string,
-  maxResults = 20,
-  sortBy: "relevance" | "submittedDate" = "relevance"
+  maxResults = 25,
+  sortBy: "relevance" | "submittedDate" = "relevance",
+  categories?: string[],
+  fallbackDomain?: AiDomainId
 ): Promise<{ papers: PaperRecord[]; status: "ok" | "error"; note: string }> {
   try {
     const rawTerms = queryText
@@ -135,9 +190,11 @@ export async function searchArxiv(
       return { papers: [], status: "ok", note: "Empty query skipped." };
     }
 
+    const effectiveCats = categories && categories.length > 0 ? categories : ALL_AI_ARXIV_CATEGORIES;
+
     const runQuery = async (searchQuery: string) => {
       const url = `https://export.arxiv.org/api/query?search_query=${searchQuery}&start=0&max_results=${Math.min(
-        30,
+        35,
         maxResults
       )}&sortBy=${sortBy}&sortOrder=descending`;
       const res = await enqueueArxivFetch(url);
@@ -145,10 +202,10 @@ export async function searchArxiv(
         return { papers: [] as PaperRecord[], ok: false, httpStatus: res.status };
       }
       const xml = await res.text();
-      return { papers: parseArxivAtomXml(xml), ok: true, httpStatus: res.status };
+      return { papers: parseArxivAtomXml(xml, fallbackDomain), ok: true, httpStatus: res.status };
     };
 
-    const primary = await runQuery(buildArxivSearchQuery(terms, false));
+    const primary = await runQuery(buildArxivSearchQuery(terms, effectiveCats, false));
     if (!primary.ok) {
       return {
         papers: [],
@@ -165,9 +222,9 @@ export async function searchArxiv(
       };
     }
 
-    // Broaden gracefully when a multi-term AND query is too restrictive
-    const broadened = await runQuery(buildArxivSearchQuery(terms, true));
-    const combined = primary.papers.length >= broadened.papers.length ? primary.papers : broadened.papers;
+    const broadened = await runQuery(buildArxivSearchQuery(terms, effectiveCats, true));
+    const combined =
+      primary.papers.length >= broadened.papers.length ? primary.papers : broadened.papers;
     return {
       papers: combined,
       status: "ok",
@@ -184,18 +241,24 @@ export async function searchArxiv(
 
 async function searchSemanticScholar(
   queryText: string,
-  limitCount = 15
+  limitCount = 15,
+  domain?: AiDomainId
 ): Promise<{ papers: PaperRecord[]; status: SourceHealthEntry["status"]; note: string }> {
   const apiKey = process.env.SEMANTIC_SCHOLAR_API_KEY?.trim();
   const headers: Record<string, string> = {
-    "User-Agent": "ResearchCombiner/1.0",
+    "User-Agent": "ArXynth/2.0",
   };
   if (apiKey) headers["x-api-key"] = apiKey;
 
+  const domainCfg = getDomainConfig(domain);
+
   try {
+    const fieldsOfStudy = domainCfg.semanticScholarFields.join(",");
     const url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
       queryText
-    )}&limit=${limitCount}&fields=paperId,externalIds,title,abstract,authors,publicationDate,url,citationCount,references.externalIds`;
+    )}&limit=${limitCount}&fieldsOfStudy=${encodeURIComponent(
+      fieldsOfStudy
+    )}&fields=paperId,externalIds,title,abstract,authors,publicationDate,url,citationCount,openAccessPdf,references.externalIds`;
 
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (res.status === 429) {
@@ -203,28 +266,29 @@ async function searchSemanticScholar(
         papers: [],
         status: "rate_limited_429",
         note: apiKey
-          ? "Semantic Scholar returned 429 rate limit; fell back to arXiv."
-          : "Semantic Scholar returned 429 (no SEMANTIC_SCHOLAR_API_KEY); fell back to arXiv.",
+          ? "Semantic Scholar returned 429 rate limit; fell back to arXiv/OpenAlex."
+          : "Semantic Scholar returned 429 (unauthenticated limit); fell back to arXiv/OpenAlex.",
       };
     }
     if (!res.ok) {
       return {
         papers: [],
         status: "error",
-        note: `Semantic Scholar HTTP ${res.status}; fell back to arXiv.`,
+        note: `Semantic Scholar HTTP ${res.status}; fell back to arXiv/OpenAlex.`,
       };
     }
 
     const json = (await res.json()) as {
       data?: Array<{
         paperId?: string;
-        externalIds?: { ArXiv?: string };
+        externalIds?: { ArXiv?: string; DOI?: string };
         title?: string;
         abstract?: string;
         authors?: Array<{ name?: string }>;
         publicationDate?: string;
         url?: string;
         citationCount?: number;
+        openAccessPdf?: { status?: string; license?: string };
         references?: Array<{ externalIds?: { ArXiv?: string } }>;
       }>;
     };
@@ -234,24 +298,35 @@ async function searchSemanticScholar(
     for (const item of json.data ?? []) {
       if (!item.title || !item.abstract || item.abstract.length < 30) continue;
       const arxivId = item.externalIds?.ArXiv?.replace(/v\d+$/, "");
-      const id = sanitizeFirestoreId(arxivId ? `arxiv_${arxivId}` : `s2_${item.paperId || item.title.slice(0, 24)}`);
+      const doi = normalizeDoi(item.externalIds?.DOI);
+      const id = sanitizeFirestoreId(
+        arxivId ? `arxiv_${arxivId}` : `s2_${item.paperId || item.title.slice(0, 24)}`
+      );
       const refs = (item.references ?? [])
         .map((r) => r.externalIds?.ArXiv)
         .filter((r): r is string => Boolean(r))
         .slice(0, 50);
 
+      const title = item.title.trim();
+      const abstract = item.abstract.trim();
+
       papers.push({
         id,
         arxivId,
-        title: item.title.trim(),
-        abstract: item.abstract.trim(),
+        doi,
+        s2PaperId: item.paperId,
+        domain: inferPaperDomain({ title, abstract, categories: domainCfg.arxivCategories }),
+        title,
+        abstract,
         authors: (item.authors ?? []).map((a) => a.name || "Unknown").slice(0, 20),
         publishedDate: (item.publicationDate || "2026-01-01").slice(0, 10),
         source: "semantic_scholar",
         url: arxivId ? `https://arxiv.org/abs/${arxivId}` : item.url || "https://www.semanticscholar.org",
-        categories: ["cs.CV"],
+        categories: domainCfg.arxivCategories.slice(0, 3),
         citationCount: item.citationCount ?? 0,
         references: refs,
+        codeUrl: extractCodeUrl(abstract),
+        license: item.openAccessPdf?.license || undefined,
         cachedAt: now,
       });
     }
@@ -283,22 +358,25 @@ function reconstructOpenAlexAbstract(inverted: Record<string, number[]> | undefi
 
 async function searchOpenAlex(
   queryText: string,
-  perPage = 15
+  perPage = 20,
+  domain?: AiDomainId
 ): Promise<{ papers: PaperRecord[]; status: SourceHealthEntry["status"]; note: string }> {
   const apiKey = process.env.OPENALEX_API_KEY?.trim();
   const mailto = process.env.OPENALEX_MAILTO?.trim();
+  const domainCfg = getDomainConfig(domain);
 
   try {
     const params = new URLSearchParams({
       search: queryText,
       "per-page": String(perPage),
+      filter: "has_abstract:true",
     });
     if (mailto) params.set("mailto", mailto);
     if (apiKey) params.set("api_key", apiKey);
 
     const url = `https://api.openalex.org/works?${params.toString()}`;
     const res = await fetch(url, {
-      headers: { "User-Agent": "ResearchCombiner/1.0" },
+      headers: { "User-Agent": "ArXynth/2.0" },
       signal: AbortSignal.timeout(10000),
     });
 
@@ -306,7 +384,7 @@ async function searchOpenAlex(
       return {
         papers: [],
         status: "rate_limited_429",
-        note: "OpenAlex returned 429 (configure OPENALEX_API_KEY or OPENALEX_MAILTO); fell back to arXiv.",
+        note: "OpenAlex returned 429 rate limit; fell back to arXiv.",
       };
     }
     if (!res.ok) {
@@ -320,12 +398,14 @@ async function searchOpenAlex(
     const json = (await res.json()) as {
       results?: Array<{
         id?: string;
+        doi?: string;
         title?: string;
         publication_date?: string;
         cited_by_count?: number;
         abstract_inverted_index?: Record<string, number[]>;
         authorships?: Array<{ author?: { display_name?: string } }>;
-        primary_location?: { landing_page_url?: string };
+        primary_location?: { landing_page_url?: string; license?: string };
+        ids?: { openalex?: string; doi?: string };
         referenced_works?: string[];
       }>;
     };
@@ -336,19 +416,31 @@ async function searchOpenAlex(
       const abstract = reconstructOpenAlexAbstract(work.abstract_inverted_index);
       if (!work.title || abstract.length < 30) continue;
       const shortId = (work.id || "").split("/").pop() || work.title.slice(0, 20);
+      const doi = normalizeDoi(work.doi || work.ids?.doi);
+      const landingUrl = work.primary_location?.landing_page_url || work.id || "https://openalex.org";
+      const arxivMatch = landingUrl.match(/arxiv\.org\/abs\/(\d{4}\.\d{4,5})/i);
+      const arxivId = arxivMatch ? arxivMatch[1] : undefined;
+      const title = work.title.trim();
+
       papers.push({
-        id: sanitizeFirestoreId(`oa_${shortId}`),
-        title: work.title.trim(),
+        id: sanitizeFirestoreId(arxivId ? `arxiv_${arxivId}` : `oa_${shortId}`),
+        arxivId,
+        doi,
+        openAlexId: shortId,
+        domain: inferPaperDomain({ title, abstract, categories: domainCfg.arxivCategories }),
+        title,
         abstract,
         authors: (work.authorships ?? [])
           .map((a) => a.author?.display_name || "Unknown")
           .slice(0, 20),
         publishedDate: (work.publication_date || "2026-01-01").slice(0, 10),
         source: "openalex",
-        url: work.primary_location?.landing_page_url || work.id || "https://openalex.org",
-        categories: ["cs.CV"],
+        url: arxivId ? `https://arxiv.org/abs/${arxivId}` : landingUrl,
+        categories: domainCfg.arxivCategories.slice(0, 3),
         citationCount: work.cited_by_count ?? 0,
         references: (work.referenced_works ?? []).slice(0, 50),
+        codeUrl: extractCodeUrl(abstract),
+        license: work.primary_location?.license || undefined,
         cachedAt: now,
       });
     }
@@ -367,28 +459,132 @@ async function searchOpenAlex(
   }
 }
 
-function normalizeTitleKey(title: string): string {
+export function normalizeTitleKey(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 90);
 }
 
 /**
- * Multi-source retrieval across arXiv (strict 1 req/3s queue), Semantic Scholar, and OpenAlex.
- * Deduplicates by arXiv ID and normalized title, ranks for 3D relevance + recency, keeps 40-80 papers.
+ * Pure multi-ID deduplication (DOI -> arXiv ID -> Semantic Scholar ID -> normalized title)
+ * and domain-aware ranking (domain keyword fit + recency + citations + code availability).
  */
-export async function retrieveMultiSourcePapers(queries: string[]): Promise<{
+export function dedupeAndRankPapers(
+  papers: PaperRecord[],
+  domain?: AiDomainId,
+  maxKeep = 65
+): PaperRecord[] {
+  const byDoi = new Map<string, PaperRecord>();
+  const byArxiv = new Map<string, PaperRecord>();
+  const byS2 = new Map<string, PaperRecord>();
+  const byTitle = new Map<string, PaperRecord>();
+  const uniqueList: PaperRecord[] = [];
+
+  for (const p of papers) {
+    const doiKey = normalizeDoi(p.doi);
+    const arxivKey = p.arxivId?.replace(/v\d+$/, "").toLowerCase();
+    const s2Key = p.s2PaperId?.toLowerCase();
+    const titleKey = normalizeTitleKey(p.title);
+
+    const existing =
+      (doiKey ? byDoi.get(doiKey) : undefined) ||
+      (arxivKey ? byArxiv.get(arxivKey) : undefined) ||
+      (s2Key ? byS2.get(s2Key) : undefined) ||
+      byTitle.get(titleKey);
+
+    if (existing) {
+      if (p.references.length > existing.references.length) existing.references = p.references;
+      if (p.citationCount > existing.citationCount) existing.citationCount = p.citationCount;
+      if (!existing.doi && doiKey) {
+        existing.doi = doiKey;
+        byDoi.set(doiKey, existing);
+      }
+      if (!existing.arxivId && p.arxivId) {
+        existing.arxivId = p.arxivId;
+        if (arxivKey) byArxiv.set(arxivKey, existing);
+      }
+      if (!existing.s2PaperId && p.s2PaperId) {
+        existing.s2PaperId = p.s2PaperId;
+        if (s2Key) byS2.set(s2Key, existing);
+      }
+      if (!existing.openAlexId && p.openAlexId) existing.openAlexId = p.openAlexId;
+      if (!existing.codeUrl && p.codeUrl) existing.codeUrl = p.codeUrl;
+      if (!existing.license && p.license) existing.license = p.license;
+      if (p.abstract.length > existing.abstract.length) existing.abstract = p.abstract;
+      continue;
+    }
+
+    const cloned: PaperRecord = {
+      ...p,
+      doi: doiKey,
+      codeUrl: p.codeUrl || extractCodeUrl(p.abstract),
+      domain: p.domain || inferPaperDomain(p),
+    };
+
+    uniqueList.push(cloned);
+    if (doiKey) byDoi.set(doiKey, cloned);
+    if (arxivKey) byArxiv.set(arxivKey, cloned);
+    if (s2Key) byS2.set(s2Key, cloned);
+    if (titleKey) byTitle.set(titleKey, cloned);
+  }
+
+  const domainCfg = getDomainConfig(domain);
+
+  uniqueList.sort((a, b) => {
+    const scorePaper = (p: PaperRecord) => {
+      const hay = `${p.title} ${p.abstract}`;
+      let keywordHits = 0;
+      for (const rx of domainCfg.detectionKeywords) {
+        const matches = hay.match(new RegExp(rx.source, "gi"));
+        keywordHits += matches ? Math.min(6, matches.length) : 0;
+      }
+      const year = parseInt((p.publishedDate || "2023").slice(0, 4), 10) || 2023;
+      const recency = Math.max(0, year - 2020) * 1.4;
+      const citationScore = Math.min(4.5, Math.log10((p.citationCount || 0) + 1) * 1.3);
+      const codeBonus = p.codeUrl || /\b(github\.com|code is available|open-source|official implementation)\b/i.test(p.abstract) ? 2.2 : 0;
+      const abstractBonus = p.abstract.length >= 400 ? 1.0 : 0;
+      return keywordHits * 1.3 + recency + citationScore + codeBonus + abstractBonus;
+    };
+    return scorePaper(b) - scorePaper(a);
+  });
+
+  return uniqueList.slice(0, maxKeep);
+}
+
+/**
+ * Multi-source retrieval across arXiv (strict 1 req/3s queue), Semantic Scholar, and OpenAlex.
+ * Deduplicates by DOI / arXiv ID / S2 ID / title, ranks by domain fit + recency + citations + code,
+ * targeting 40-80 papers per domain with optional cross-domain bridge retrieval.
+ */
+export async function retrieveMultiSourcePapers(
+  queries: string[],
+  options?: {
+    domain?: AiDomainId;
+    allowCrossDomain?: boolean;
+  }
+): Promise<{
   papers: PaperRecord[];
   rawCount: number;
   sourceStatus: SourceStatusSummary;
 }> {
-  const effectiveQueries = queries.slice(0, 5);
+  const domain = options?.domain ?? "llms";
+  const allowCrossDomain = options?.allowCrossDomain ?? true;
+  const domainCfg = getDomainConfig(domain);
+  const effectiveQueries = queries.slice(0, 6);
   const allPapers: PaperRecord[] = [];
 
   // 1. arXiv primary retrieval (sequentially spaced >= 3s via queue)
+  // First 2 queries use target domain categories; 3rd query uses broad AI categories if cross-domain is enabled
   let arxivCount = 0;
   let arxivStatus: SourceHealthEntry["status"] = "ok";
   let arxivNote = "";
-  for (const q of effectiveQueries.slice(0, 3)) {
-    const res = await searchArxiv(q, 25, "relevance");
+
+  const arxivQueries = effectiveQueries.slice(0, 3);
+  for (let i = 0; i < arxivQueries.length; i++) {
+    const q = arxivQueries[i];
+    const cats =
+      allowCrossDomain && i === arxivQueries.length - 1
+        ? ALL_AI_ARXIV_CATEGORIES
+        : domainCfg.arxivCategories;
+    const res = await searchArxiv(q, 25, "relevance", cats, domain);
     if (res.status === "ok") {
       allPapers.push(...res.papers);
       arxivCount += res.papers.length;
@@ -399,53 +595,38 @@ export async function retrieveMultiSourcePapers(queries: string[]): Promise<{
   }
   if (arxivCount > 0) {
     arxivStatus = "ok";
-    arxivNote = `${arxivCount} records via arXiv API (1 req/3s polite queue, abstract-first).`;
+    arxivNote = `${arxivCount} records via arXiv API (1 req/3s polite queue, ${domainCfg.shortLabel}${allowCrossDomain ? " + cross-domain" : ""}).`;
   }
 
-  // 2. Semantic Scholar & OpenAlex enrichment on lead query (graceful 429 fallback)
-  const leadQuery = effectiveQueries[0] || "3D generation mesh gaussian splatting";
-  const [s2Res, oaRes] = await Promise.all([
-    searchSemanticScholar(leadQuery, 15),
-    searchOpenAlex(leadQuery, 15),
+  // 2. Semantic Scholar & OpenAlex enrichment across lead + secondary/bridge queries (graceful 429 fallback)
+  const leadQuery = effectiveQueries[0] || domainCfg.queryTemplates[0];
+  const secondaryQuery =
+    effectiveQueries[1] ||
+    (allowCrossDomain ? domainCfg.crossDomainBridgeQueries[0] : domainCfg.queryTemplates[1]) ||
+    leadQuery;
+
+  const [s2Res, oaRes1, oaRes2] = await Promise.all([
+    searchSemanticScholar(leadQuery, 20, domain),
+    searchOpenAlex(leadQuery, 20, domain),
+    secondaryQuery !== leadQuery
+      ? searchOpenAlex(secondaryQuery, 15, domain)
+      : Promise.resolve({ papers: [] as PaperRecord[], status: "ok" as const, note: "" }),
   ]);
 
   if (s2Res.status === "ok") allPapers.push(...s2Res.papers);
-  if (oaRes.status === "ok") allPapers.push(...oaRes.papers);
+  if (oaRes1.status === "ok") allPapers.push(...oaRes1.papers);
+  if (oaRes2.status === "ok") allPapers.push(...oaRes2.papers);
 
-  // Deduplicate by arXiv ID then normalized title, preserving richer metadata (references/citations)
-  const byArxiv = new Map<string, PaperRecord>();
-  const byTitle = new Map<string, PaperRecord>();
+  const oaCount = oaRes1.papers.length + oaRes2.papers.length;
+  const oaStatus: SourceHealthEntry["status"] =
+    oaRes1.status === "ok" || oaRes2.status === "ok" ? "ok" : oaRes1.status;
+  const oaNote =
+    oaCount > 0
+      ? `Retrieved ${oaCount} papers from OpenAlex across ${secondaryQuery !== leadQuery ? 2 : 1} query(s).`
+      : oaRes1.note;
 
-  for (const p of allPapers) {
-    const titleKey = normalizeTitleKey(p.title);
-    const existing = (p.arxivId ? byArxiv.get(p.arxivId) : undefined) || byTitle.get(titleKey);
-    if (existing) {
-      if (p.references.length > existing.references.length) existing.references = p.references;
-      if (p.citationCount > existing.citationCount) existing.citationCount = p.citationCount;
-      continue;
-    }
-    if (p.arxivId) byArxiv.set(p.arxivId, p);
-    byTitle.set(titleKey, p);
-  }
-
-  const deduped = Array.from(byTitle.values());
-
-  // Rank by 3D domain keyword hit + recency + abstract richness, keep 40-80 cap
-  const domainRegex =
-    /(3d|mesh|gaussian|splat|nerf|radiance|text-to-3d|image-to-3d|pbr|texture|relight|diffusion|voxel|sdf|triplane|point cloud)/gi;
-
-  deduped.sort((a, b) => {
-    const scorePaper = (p: PaperRecord) => {
-      const hits = (`${p.title} ${p.abstract}`).match(domainRegex)?.length ?? 0;
-      const year = parseInt((p.publishedDate || "2023").slice(0, 4), 10) || 2023;
-      const recency = Math.max(0, year - 2021) * 1.5;
-      return hits + recency + Math.min(3, Math.log10((p.citationCount || 0) + 1));
-    };
-    return scorePaper(b) - scorePaper(a);
-  });
-
-  const kept = deduped.slice(0, 60);
-  const degradedToArxivOnly = s2Res.status !== "ok" && oaRes.status !== "ok";
+  const kept = dedupeAndRankPapers(allPapers, domain, 65);
+  const degradedToArxivOnly = s2Res.status !== "ok" && oaStatus !== "ok";
 
   return {
     papers: kept,
@@ -465,9 +646,9 @@ export async function retrieveMultiSourcePapers(queries: string[]): Promise<{
       },
       openAlex: {
         source: "openalex",
-        status: oaRes.status,
-        count: oaRes.papers.length,
-        note: oaRes.note,
+        status: oaStatus,
+        count: oaCount,
+        note: oaNote,
       },
       degradedToArxivOnly,
     },
@@ -475,11 +656,12 @@ export async function retrieveMultiSourcePapers(queries: string[]): Promise<{
 }
 
 /**
- * Co-occurrence novelty fingerprint search across arXiv (and S2/OpenAlex if not rate-limited).
+ * Co-occurrence novelty fingerprint search across arXiv (domain-aware categories).
  */
 export async function runNoveltyCoOccurrenceSearch(
   termA: string,
-  termB: string
+  termB: string,
+  domain?: AiDomainId
 ): Promise<{
   searchesRun: NoveltySearchRecord[];
   coOccurrenceHits: number;
@@ -487,9 +669,10 @@ export async function runNoveltyCoOccurrenceSearch(
 }> {
   const cleanA = termA.replace(/[^\w\s-]/g, " ").trim().split(/\s+/).slice(0, 3).join(" ");
   const cleanB = termB.replace(/[^\w\s-]/g, " ").trim().split(/\s+/).slice(0, 3).join(" ");
-  const combinedQuery = `${cleanA} ${cleanB} 3D`.trim();
+  const combinedQuery = `${cleanA} ${cleanB}`.trim();
+  const domainCats = domain ? getDomainConfig(domain).arxivCategories : ALL_AI_ARXIV_CATEGORIES;
 
-  const arxivRes = await searchArxiv(combinedQuery, 5, "relevance");
+  const arxivRes = await searchArxiv(combinedQuery, 5, "relevance", domainCats, domain);
   const searchesRun: NoveltySearchRecord[] = [
     {
       query: combinedQuery,
@@ -499,7 +682,6 @@ export async function runNoveltyCoOccurrenceSearch(
     },
   ];
 
-  // Filter hits that genuinely mention concepts from BOTH sides
   const keyA = cleanA.toLowerCase().split(/\s+/).filter((w) => w.length > 3)[0] || "";
   const keyB = cleanB.toLowerCase().split(/\s+/).filter((w) => w.length > 3)[0] || "";
 

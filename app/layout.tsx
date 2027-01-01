@@ -21,20 +21,20 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Research Combiner — Cross-Paper 3D Generation Synthesis & Watch",
+  title: "ArXynth — Cross-Paper & Cross-Domain AI Research Combiner",
   description:
-    "Targeted 3D generation paper search, deterministic mechanism-to-limitation cross-paper combination synthesis with adversarial novelty vetting, and continuous new-paper watch alerts.",
+    "Turn any AI research idea into targeted multi-source paper search, vetted cross-paper and cross-domain combinations authors missed, and continuous new-paper watch alerts.",
   openGraph: {
-    title: "Research Combiner — Cross-Paper 3D Generation Synthesis & Watch",
+    title: "ArXynth — Cross-Paper & Cross-Domain AI Research Combiner",
     description:
-      "Targeted 3D generation paper search, deterministic mechanism-to-limitation cross-paper combination synthesis with adversarial novelty vetting, and continuous new-paper watch alerts.",
+      "Targeted AI paper search across 12 domains, mechanism-to-limitation cross-domain pairing with adversarial novelty vetting, and continuous new-paper watch alerts.",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Research Combiner",
+    title: "ArXynth",
     description:
-      "Idea to targeted 3D paper search to cross-paper combinations authors missed to continuous new-paper watch.",
+      "Idea to targeted AI paper search to cross-domain combinations authors missed to continuous new-paper watch.",
   },
 };
 

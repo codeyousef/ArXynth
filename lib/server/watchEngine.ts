@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { sliceCronBatch } from "../cronAuth";
 import { sanitizeNoveltyLanguage } from "../citations";
+import { getDomainConfig, type AiDomainId } from "../domains";
 import type { AlertClassification, AlertRecord, ComboFingerprint, WatchRecord } from "../types";
 import {
   listWatches,
@@ -20,6 +21,7 @@ const ClassificationSchema = z.object({
 export async function classifyPaperAgainstFingerprint(params: {
   route: string;
   watchId: string;
+  domain?: AiDomainId;
   fingerprint: ComboFingerprint;
   paper: {
     paperId: string;
@@ -30,6 +32,8 @@ export async function classifyPaperAgainstFingerprint(params: {
   simulated: boolean;
   budgetState: RunBudgetState;
 }): Promise<AlertRecord> {
+  const domainLabel = getDomainConfig(params.domain).label;
+
   const res = await callGeminiStructured<{
     classification: AlertClassification;
     evidenceQuote: string;
@@ -39,9 +43,8 @@ export async function classifyPaperAgainstFingerprint(params: {
     stage: params.simulated ? "watch_simulator_classify" : "watch_cron_classify",
     tier: "lite",
     budgetState: params.budgetState,
-    systemInstruction:
-      "You are a 3D generation research watch monitor. Classify an arriving paper against a watched cross-paper combination as exactly one of: 'strengthens' (provides new tool/evidence making the combination easier or stronger), 'kills' (demonstrates the mechanism fails on the target setting), 'already-done' (explicitly implements and evaluates the proposed combination), or 'irrelevant'. Extract a verbatim evidenceQuote from the arriving abstract. Return strict JSON.",
-    prompt: `WATCHED COMBINATION:
+    systemInstruction: `You are an ArXynth AI research watch monitor (${domainLabel}). Classify an arriving paper against a watched cross-paper combination as exactly one of: 'strengthens' (provides new tool/evidence making the combination easier or stronger), 'kills' (demonstrates the mechanism fails on the target setting), 'already-done' (explicitly implements and evaluates the proposed combination), or 'irrelevant'. Extract a verbatim evidenceQuote from the arriving abstract. Return strict JSON.`,
+    prompt: `WATCHED COMBINATION (${domainLabel}):
 Title: ${params.fingerprint.comboTitle}
 Hypothesis Summary: ${params.fingerprint.hypothesisSummary}
 Mechanism Terms: ${params.fingerprint.mechanismTerms.join(", ")}
@@ -80,6 +83,7 @@ Abstract: ${params.paper.abstract.slice(0, 1800)}`,
   const alert: AlertRecord = {
     id: sanitizeFirestoreId(`alert_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
     watchId: params.watchId,
+    domain: params.domain,
     comboId: params.fingerprint.comboId,
     comboTitle: params.fingerprint.comboTitle,
     paperId: params.paper.paperId,
@@ -108,7 +112,7 @@ export async function runWatchBatchCheck(params: {
   papersScanned: number;
   alertsCreated: AlertRecord[];
 }> {
-  const allWatches = await listWatches(30);
+  const allWatches = await listWatches(40);
   const activeWatches = params.watchId
     ? allWatches.filter((w) => w.id === params.watchId)
     : allWatches.filter((w) => w.active);
@@ -120,8 +124,15 @@ export async function runWatchBatchCheck(params: {
   const alertsCreated: AlertRecord[] = [];
 
   for (const watch of sliced.batch) {
-    const queryText = watch.queries[0] || "3D generation gaussian splatting mesh";
-    const arxivRes = await searchArxiv(queryText, 4, "submittedDate");
+    const domainCfg = getDomainConfig(watch.domain);
+    const queryText = watch.queries[0] || domainCfg.queryTemplates[0];
+    const arxivRes = await searchArxiv(
+      queryText,
+      4,
+      "submittedDate",
+      domainCfg.arxivCategories,
+      watch.domain
+    );
     papersScanned += arxivRes.papers.length;
 
     const topFingerprint: ComboFingerprint = watch.fingerprints[0] || {
@@ -130,7 +141,7 @@ export async function runWatchBatchCheck(params: {
       paperAId: "paper_a",
       paperBId: "paper_b",
       mechanismTerms: watch.queries.slice(0, 3),
-      limitationTerms: ["3D generation latency", "mesh topology"],
+      limitationTerms: domainCfg.disjointnessSignals.slice(0, 2),
       hypothesisSummary: watch.label,
     };
 
@@ -139,6 +150,7 @@ export async function runWatchBatchCheck(params: {
       const alert = await classifyPaperAgainstFingerprint({
         route: params.route,
         watchId: watch.id,
+        domain: watch.domain,
         fingerprint: topFingerprint,
         paper: {
           paperId: paper.id,

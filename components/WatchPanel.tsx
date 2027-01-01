@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { BellRing, ExternalLink, RefreshCw, Zap } from "lucide-react";
-import type { SimulatedArrivalScenario } from "@/lib/demoData";
+import { BellRing, ExternalLink, Pause, Play, RefreshCw, Trash2, Zap } from "lucide-react";
+import type { SimulatedArrivalItem } from "@/lib/demoData";
+import { detectDomainFromPrompt, getDomainConfig } from "@/lib/domains";
 import { safeParseJson } from "@/lib/http";
 import type { AlertRecord, ComboRecord, WatchRecord } from "@/lib/types";
 
@@ -10,7 +11,7 @@ interface WatchPanelProps {
   watches: WatchRecord[];
   alerts: AlertRecord[];
   activeCombos: ComboRecord[];
-  simulatedArrivals: SimulatedArrivalScenario[];
+  simulatedArrivals: SimulatedArrivalItem[];
   onRefreshData: (nextWatches: WatchRecord[], nextAlerts: AlertRecord[]) => void;
   onSaveCurrentRunToWatch: () => Promise<void>;
 }
@@ -32,6 +33,7 @@ export default function WatchPanel({
   const [checkingNow, setCheckingNow] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [savingWatch, setSavingWatch] = useState(false);
+  const [busyWatchId, setBusyWatchId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -39,6 +41,17 @@ export default function WatchPanel({
     activeCombos.find((c) => c.id === selectedComboId) || activeCombos[0];
   const effectiveScenario =
     simulatedArrivals.find((s) => s.id === selectedScenarioId) || simulatedArrivals[0];
+
+  // Group watches by domain label (infer domain for legacy Phase 1 watches lacking domain)
+  const groupedWatches = watches.reduce<Record<string, WatchRecord[]>>((acc, w) => {
+    const resolvedDomain =
+      w.domain || detectDomainFromPrompt(`${w.label} ${(w.queries || []).join(" ")}`).domain;
+    const key = getDomainConfig(resolvedDomain).label;
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(w);
+    return acc;
+  }, {});
+  const watchGroupKeys = Object.keys(groupedWatches).sort();
 
   const handleRunWatchCheckNow = async () => {
     setCheckingNow(true);
@@ -63,7 +76,7 @@ export default function WatchPanel({
       if (!res.ok) throw new Error(data.error || "Watch check failed.");
       onRefreshData(data.watches || watches, data.alerts || alerts);
       setStatusMsg(
-        `Checked ${data.summary?.checkedWatches ?? 0} watch(es), scanned ${data.summary?.papersScanned ?? 0} recent arXiv papers, created ${data.summary?.alertsCreated?.length ?? 0} classified alert(s).`
+        `Checked ${data.summary?.checkedWatches ?? 0} active watch(es), scanned ${data.summary?.papersScanned ?? 0} recent arXiv papers, created ${data.summary?.alertsCreated?.length ?? 0} classified alert(s).`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -84,6 +97,7 @@ export default function WatchPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           watchId,
+          domain: effectiveCombo.domain || effectiveScenario.domain,
           comboId: effectiveCombo.id,
           comboTitle: effectiveCombo.title,
           hypothesisSummary: effectiveCombo.hypothesis,
@@ -125,6 +139,57 @@ export default function WatchPanel({
     }
   };
 
+  const handleToggleWatchActive = async (watch: WatchRecord) => {
+    setBusyWatchId(watch.id);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const nextActive = !watch.active;
+      const res = await fetch(`/api/watches/${encodeURIComponent(watch.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active: nextActive }),
+      });
+      const data = await safeParseJson<{ watches?: WatchRecord[]; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || "Failed to update watch status.");
+      onRefreshData(
+        data.watches || watches.map((w) => (w.id === watch.id ? { ...w, active: nextActive } : w)),
+        alerts
+      );
+      setStatusMsg(
+        nextActive
+          ? `Reactivated watch "${watch.label}".`
+          : `Paused / unsubscribed watch "${watch.label}" from daily cron checks.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyWatchId(null);
+    }
+  };
+
+  const handleDeleteWatch = async (watch: WatchRecord) => {
+    setBusyWatchId(watch.id);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/watches/${encodeURIComponent(watch.id)}`, {
+        method: "DELETE",
+      });
+      const data = await safeParseJson<{ watches?: WatchRecord[]; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || "Failed to delete watch.");
+      onRefreshData(
+        data.watches || watches.filter((w) => w.id !== watch.id),
+        alerts
+      );
+      setStatusMsg(`Deleted watch "${watch.label}" from Firestore.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyWatchId(null);
+    }
+  };
+
   const classificationStyle = (cls: AlertRecord["classification"]) => {
     if (cls === "strengthens") return "text-[#60A5FA]";
     if (cls === "kills") return "text-[#F87171]";
@@ -137,15 +202,15 @@ export default function WatchPanel({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#1E2942] pb-6">
         <div className="max-w-2xl">
           <p className="text-xs font-mono text-[#60A5FA] mb-1.5">
-            Continuous New-Paper Watch · Daily GitHub Actions Cron · Runtime Gemini Classification
+            ArXynth Watch v2 · Grouped by AI Domain · Daily GitHub Actions Cron
           </p>
           <h2 className="font-display text-2xl font-bold text-white">
-            Watch saved leads for papers that strengthen, kill, or supersede them
+            Monitor saved leads across domains for papers that strengthen, kill, or supersede them
           </h2>
           <p className="mt-2 text-sm text-slate-300">
-            Daily cron jobs hit <code className="font-mono text-xs text-slate-200">POST /api/cron/check-watches</code>{" "}
-            with <code className="font-mono text-xs text-slate-200">CRON_SECRET</code> in small arXiv-spaced slices.
-            Trigger a live check right now or simulate an arriving arXiv paper below.
+            Daily cron runs hit <code className="font-mono text-xs text-slate-200">POST /api/cron/check-watches</code>{" "}
+            with <code className="font-mono text-xs text-slate-200">CRON_SECRET</code> in arXiv-spaced slices.
+            Pause/unsubscribe or delete any watch below, run a live check, or simulate a new paper arrival.
           </p>
         </div>
 
@@ -162,7 +227,7 @@ export default function WatchPanel({
           <button
             type="button"
             onClick={handleRunWatchCheckNow}
-            disabled={checkingNow || watches.length === 0}
+            disabled={checkingNow || watches.filter((w) => w.active).length === 0}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${checkingNow ? "animate-spin" : ""}`} />
@@ -182,15 +247,15 @@ export default function WatchPanel({
         </div>
       )}
 
-      {/* Demo Arrival Simulator */}
+      {/* Multi-Domain Arrival Simulator */}
       <div className="rounded-md border border-[#1E2942] bg-[#0D1322] p-6 space-y-4">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-semibold text-white">
-              Demo New-Paper Arrival Simulator (Live Gemini Classifier)
+              Multi-Domain New-Paper Arrival Simulator (Live Gemini Classifier)
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Inject a realistic newly published 3D paper and watch Gemini Flash-Lite classify it live against your combo fingerprint with a verbatim quote.
+              Inject a real or test arriving AI paper and watch Gemini Flash-Lite classify it live against your combo fingerprint with a verbatim quote.
             </p>
           </div>
           <span className="text-xs font-mono text-slate-400 shrink-0">Calls /api/watches/simulate</span>
@@ -209,7 +274,7 @@ export default function WatchPanel({
             >
               {activeCombos.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.title}
+                  [{getDomainConfig(c.domain).shortLabel}] {c.title}
                 </option>
               ))}
             </select>
@@ -227,7 +292,7 @@ export default function WatchPanel({
             >
               {simulatedArrivals.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.label}
+                  [{getDomainConfig(s.domain).shortLabel} · {s.expectedOutcomeHint}] {s.paperTitle}
                 </option>
               ))}
             </select>
@@ -237,7 +302,7 @@ export default function WatchPanel({
         {effectiveScenario && (
           <div className="rounded-md border border-[#1E2942] bg-[#07090F] p-4 space-y-1.5">
             <div className="text-xs font-mono text-slate-400">
-              {effectiveScenario.paperId} · {effectiveScenario.publishedDate}
+              {effectiveScenario.paperId} · Domain: {getDomainConfig(effectiveScenario.domain).label} · Hint: {effectiveScenario.expectedOutcomeHint}
             </div>
             <div className="text-sm font-semibold text-slate-100">{effectiveScenario.paperTitle}</div>
             <p className="text-xs text-slate-300 leading-relaxed">{effectiveScenario.abstract}</p>
@@ -257,14 +322,17 @@ export default function WatchPanel({
         </div>
       </div>
 
-      {/* Two-Column Watches & Alerts Ledger */}
+      {/* Two-Column Watches (Grouped by Domain) & Alerts Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Saved Watches */}
-        <div className="lg:col-span-5 space-y-3">
+        {/* Saved Watches Grouped by Domain */}
+        <div className="lg:col-span-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-base font-semibold text-white">
               Saved Firestore Watches ({watches.length})
             </h3>
+            <span className="text-xs font-mono text-slate-400">
+              {watches.filter((w) => w.active).length} active
+            </span>
           </div>
 
           {watches.length === 0 ? (
@@ -272,22 +340,78 @@ export default function WatchPanel({
               No saved watches yet. Click &ldquo;Save Active Combos to Watch&rdquo; above or &ldquo;Watch This Lead&rdquo; on any combo card to persist fingerprints to Firestore.
             </div>
           ) : (
-            <div className="divide-y divide-[#1E2942] border border-[#1E2942] rounded-md bg-[#0D1322]">
-              {watches.map((w) => (
-                <div key={w.id} className="p-4 space-y-1.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h4 className="text-sm font-semibold text-slate-100">{w.label}</h4>
-                    <span className="text-xs font-mono text-[#60A5FA] shrink-0">
-                      {w.active ? "Active" : "Paused"}
+            <div className="space-y-4">
+              {watchGroupKeys.map((domainLabel) => (
+                <div
+                  key={domainLabel}
+                  className="border border-[#1E2942] rounded-md bg-[#0D1322] overflow-hidden"
+                >
+                  <div className="px-4 py-2 bg-[#090D18] border-b border-[#1E2942] flex items-center justify-between">
+                    <span className="text-xs font-mono font-semibold text-[#60A5FA]">
+                      {domainLabel}
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {groupedWatches[domainLabel].length} watch
+                      {groupedWatches[domainLabel].length === 1 ? "" : "es"}
                     </span>
                   </div>
-                  <div className="text-xs font-mono text-slate-400">
-                    {w.comboIds.length} combo(s) · {w.queries.length} query fingerprint(s)
-                    {w.lastCheckedAt ? ` · Last check ${w.lastCheckedAt.slice(0, 16).replace("T", " ")}` : " · Never checked"}
+                  <div className="divide-y divide-[#1E2942]">
+                    {groupedWatches[domainLabel].map((w) => {
+                      const busy = busyWatchId === w.id;
+                      return (
+                        <div key={w.id} className="p-4 space-y-2">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h4 className="text-sm font-semibold text-slate-100">{w.label}</h4>
+                            <span
+                              className={`text-xs font-mono shrink-0 ${
+                                w.active ? "text-[#60A5FA]" : "text-slate-500"
+                              }`}
+                            >
+                              {w.active ? "Active" : "Paused"}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-slate-400">
+                            {w.comboIds.length} combo(s) · {w.queries.length} query fingerprint(s)
+                            {w.lastCheckedAt
+                              ? ` · Checked ${w.lastCheckedAt.slice(0, 16).replace("T", " ")}`
+                              : " · Never checked"}
+                          </div>
+                          <p className="text-xs text-slate-400 truncate">
+                            Queries: {w.queries.join(" / ")}
+                          </p>
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleToggleWatchActive(w)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#243252] bg-[#090D18] text-slate-200 hover:border-[#3B82F6] disabled:opacity-50 cursor-pointer"
+                            >
+                              {w.active ? (
+                                <>
+                                  <Pause className="h-3 w-3" />
+                                  <span>Unsubscribe / Pause</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Play className="h-3 w-3 text-[#60A5FA]" />
+                                  <span>Reactivate</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleDeleteWatch(w)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-[#3F1D24] bg-[#140B10] text-red-200 hover:border-[#DC2626] disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <p className="text-xs text-slate-400 truncate">
-                    Queries: {w.queries.join(" / ")}
-                  </p>
                 </div>
               ))}
             </div>
@@ -305,16 +429,23 @@ export default function WatchPanel({
 
           {alerts.length === 0 ? (
             <div className="rounded-md border border-[#1E2942] bg-[#0D1322] p-5 text-xs text-slate-400">
-              No watch alerts yet. Run the Demo Arrival Simulator or click &ldquo;Run Watch Check Now&rdquo; to classify arriving papers against saved combo fingerprints.
+              No watch alerts yet. Run the Arrival Simulator or click &ldquo;Run Watch Check Now&rdquo; to classify arriving papers against saved combo fingerprints.
             </div>
           ) : (
             <div className="space-y-3">
               {alerts.map((al) => (
                 <article key={al.id} className="rounded-md border border-[#1E2942] bg-[#0D1322] p-5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-                    <span className={`font-semibold uppercase ${classificationStyle(al.classification)}`}>
-                      Signal: {al.classification}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={`font-semibold uppercase ${classificationStyle(al.classification)}`}>
+                        Signal: {al.classification}
+                      </span>
+                      {al.domain && (
+                        <span className="px-1.5 py-0.5 rounded border border-[#243252] bg-[#090D18] text-slate-300 text-[11px]">
+                          {getDomainConfig(al.domain).shortLabel}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-slate-400 tabular-nums">
                       {al.simulated ? "Simulated Arrival" : "Live arXiv Watch"} · {al.createdAt.slice(0, 19).replace("T", " ")}
                     </span>

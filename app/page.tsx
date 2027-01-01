@@ -1,6 +1,6 @@
 import ResearchCombinerApp from "@/components/ResearchCombinerApp";
 import type { WorkspaceTab } from "@/components/TopNav";
-import { PRESETS, SIMULATED_ARRIVALS, VERIFIED_BACKTEST } from "@/lib/demoData";
+import { PRESETS, SIMULATED_ARRIVALS, VERIFIED_BACKTESTS } from "@/lib/demoData";
 import { getTodayBudgetCounter, listAlerts, listWatches } from "@/lib/server/firestoreRepo";
 
 export const dynamic = "force-dynamic";
@@ -15,15 +15,15 @@ export default async function HomePage({
     params.tab === "watch" || params.tab === "backtest" ? params.tab : "workspace";
 
   const [watches, alerts, budget] = await Promise.all([
-    listWatches(25),
-    listAlerts(30),
+    listWatches(30),
+    listAlerts(40),
     getTodayBudgetCounter(),
   ]);
 
   return (
     <ResearchCombinerApp
       presets={PRESETS}
-      backtest={VERIFIED_BACKTEST}
+      backtests={VERIFIED_BACKTESTS}
       simulatedArrivals={SIMULATED_ARRIVALS}
       initialWatches={watches}
       initialAlerts={alerts}

@@ -172,7 +172,7 @@ export async function callGeminiStructured<T>(
 
     triedModels.push(decision.model);
     const t0 = Date.now();
-    const attemptTimeoutMs = decision.bucket.startsWith("flash") ? 15000 : 22000;
+    const attemptTimeoutMs = decision.bucket.startsWith("flash") ? 26000 : 24000;
 
     try {
       const interaction = await withTimeout(
