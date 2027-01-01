@@ -1,0 +1,6 @@
+{
+  "name": "Research Combiner",
+  "description": "Targeted 3D generation paper search, deterministic mechanism-to-limitation cross-paper combination synthesis with adversarial novelty vetting, and continuous new-paper watch alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

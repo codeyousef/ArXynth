@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "Idea": {
+      "title": "Idea",
+      "description": "A user-submitted 3D generation research idea with optional constraints and cached run hash.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ideaHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prompt": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "presetKey": { "type": "string", "maxLength": 64 },
+        "datasetConstraint": { "type": "string", "maxLength": 200 },
+        "computeConstraint": { "type": "string", "maxLength": 200 },
+        "mustUse": { "type": "string", "maxLength": 200 },
+        "mustAvoid": { "type": "string", "maxLength": 200 },
+        "expandedQueries": { "type": "array" },
+        "sourceStatus": { "type": "object" },
+        "funnel": { "type": "object" },
+        "comboIds": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ideaHash", "prompt", "createdAt", "updatedAt"]
+    },
+    "Paper": {
+      "title": "Paper",
+      "description": "A retrieved 3D generation paper cached by canonical paper ID with extracted structured facets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "arxivId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "abstract": { "type": "string", "minLength": 10, "maxLength": 6000 },
+        "authors": { "type": "array" },
+        "publishedDate": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "enum": ["arxiv", "semantic_scholar", "openalex"] },
+        "url": { "type": "string", "maxLength": 500 },
+        "categories": { "type": "array" },
+        "citationCount": { "type": "number" },
+        "references": { "type": "array" },
+        "facets": { "type": "object" },
+        "facetModel": { "type": "string", "maxLength": 80 },
+        "cachedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "abstract", "source", "url", "cachedAt"]
+    },
+    "Combo": {
+      "title": "Combo",
+      "description": "A cross-paper research combination scored by deterministic rubric gates and adversarial novelty vetting.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ideaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ideaHash": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "paperAId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paperATitle": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "paperBId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paperBTitle": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "hypothesis": { "type": "string", "minLength": 10, "maxLength": 2500 },
+        "whyAuthorsMissedIt": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "predictedUpside": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "cheapestDecisiveTest": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "experimentSkeleton": { "type": "string", "minLength": 5, "maxLength": 2500 },
+        "killCriteria": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "mechanismQuoteA": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "limitationQuoteB": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "wholePaperCosine": { "type": "number" },
+        "mechLimSimilarity": { "type": "number" },
+        "citationDisjoint": { "type": "boolean" },
+        "rubric": { "type": "object" },
+        "adversary": { "type": "object" },
+        "noveltyReport": { "type": "object" },
+        "status": { "type": "string", "enum": ["shipped", "killed"] },
+        "killReasons": { "type": "array" },
+        "modelUsed": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ideaId", "ideaHash", "title", "paperAId", "paperBId", "hypothesis", "status", "createdAt"]
+    },
+    "Watch": {
+      "title": "Watch",
+      "description": "A saved watch monitoring newly published arXiv 3D generation papers against saved combo fingerprints.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ideaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "queries": { "type": "array" },
+        "comboIds": { "type": "array" },
+        "fingerprints": { "type": "array" },
+        "active": { "type": "boolean" },
+        "lastCheckedAt": { "type": "string", "maxLength": 64 },
+        "lastResultCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ideaId", "label", "queries", "comboIds", "active", "createdAt"]
+    },
+    "Alert": {
+      "title": "Alert",
+      "description": "An alert produced when a new or simulated paper strengthens, kills, or flags a watched combo as already-done.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "watchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comboId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comboTitle": { "type": "string", "maxLength": 300 },
+        "paperId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "paperTitle": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "paperUrl": { "type": "string", "maxLength": 500 },
+        "classification": { "type": "string", "enum": ["strengthens", "kills", "already-done", "irrelevant"] },
+        "evidenceQuote": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "rationale": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "simulated": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "watchId", "comboId", "paperId", "paperTitle", "classification", "evidenceQuote", "createdAt"]
+    },
+    "LlmCallLog": {
+      "title": "LlmCallLog",
+      "description": "Immutable runtime audit log of every Gemini API call for hackathon judge verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "minLength": 10, "maxLength": 64 },
+        "route": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "model": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "fallbackUsed": { "type": "boolean" },
+        "inputTokens": { "type": "number" },
+        "outputTokens": { "type": "number" },
+        "totalTokens": { "type": "number" },
+        "latencyMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["ok", "error", "fallback_ok", "budget_blocked"] },
+        "errorMessage": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "timestamp", "route", "model", "totalTokens", "latencyMs", "status"]
+    },
+    "BudgetCounter": {
+      "title": "BudgetCounter",
+      "description": "Daily Pacific-time Gemini API budget counter enforcing 18/20 Flash and 450/500 Flash-Lite reservations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "datePacific": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "flashPrimaryUsed": { "type": "number" },
+        "flashFallbackUsed": { "type": "number" },
+        "litePrimaryUsed": { "type": "number" },
+        "liteFallbackUsed": { "type": "number" },
+        "embedCallsUsed": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "datePacific", "flashPrimaryUsed", "flashFallbackUsed", "litePrimaryUsed", "liteFallbackUsed", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/Idea" },
+      "description": "Research idea runs and funnel summaries cached by idea hash."
+    },
+    "/papers/{paperId}": {
+      "schema": { "$ref": "#/entities/Paper" },
+      "description": "Retrieved 3D generation papers and cached structured facets keyed by canonical paper ID."
+    },
+    "/combos/{comboId}": {
+      "schema": { "$ref": "#/entities/Combo" },
+      "description": "Cross-paper combinations with rubric scores, evidence quotes, and adversarial novelty vetting."
+    },
+    "/watches/{watchId}": {
+      "schema": { "$ref": "#/entities/Watch" },
+      "description": "Saved watch configurations with combo fingerprints for continuous new-paper checks."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/Alert" },
+      "description": "Strengthens, kills, already-done, or irrelevant alerts generated by watch checks or simulator."
+    },
+    "/llm_call_logs/{logId}": {
+      "schema": { "$ref": "#/entities/LlmCallLog" },
+      "description": "Append-only runtime Gemini API call telemetry visible on /logs."
+    },
+    "/budget_counters/{dateId}": {
+      "schema": { "$ref": "#/entities/BudgetCounter" },
+      "description": "Daily Pacific-time Gemini API usage counters."
+    }
+  }
+}

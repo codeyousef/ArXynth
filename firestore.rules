@@ -1,0 +1,294 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitive Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedStrList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidIdea(data) {
+      return data.keys().hasAll(['id', 'ideaHash', 'prompt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ideaHash', 'prompt', 'presetKey',
+          'datasetConstraint', 'computeConstraint', 'mustUse', 'mustAvoid',
+          'expandedQueries', 'sourceStatus', 'funnel', 'comboIds',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ideaHash)
+        && isStr(data.prompt, 5, 1000)
+        && isOptStr(data, 'presetKey', 64)
+        && isOptStr(data, 'datasetConstraint', 200)
+        && isOptStr(data, 'computeConstraint', 200)
+        && isOptStr(data, 'mustUse', 200)
+        && isOptStr(data, 'mustAvoid', 200)
+        && (!('expandedQueries' in data) || isBoundedStrList(data.expandedQueries, 12))
+        && (!('sourceStatus' in data) || data.sourceStatus is map)
+        && (!('funnel' in data) || data.funnel is map)
+        && (!('comboIds' in data) || isBoundedStrList(data.comboIds, 20))
+        && isStr(data.createdAt, 10, 64)
+        && isStr(data.updatedAt, 10, 64);
+    }
+
+    function isValidPaper(data) {
+      return data.keys().hasAll(['id', 'title', 'abstract', 'source', 'url', 'cachedAt'])
+        && data.keys().hasOnly([
+          'id', 'arxivId', 'title', 'abstract', 'authors', 'publishedDate',
+          'source', 'url', 'categories', 'citationCount', 'references',
+          'facets', 'facetModel', 'cachedAt'
+        ])
+        && isValidId(data.id)
+        && isOptStr(data, 'arxivId', 64)
+        && isStr(data.title, 2, 500)
+        && isStr(data.abstract, 10, 6000)
+        && (!('authors' in data) || isBoundedStrList(data.authors, 40))
+        && isOptStr(data, 'publishedDate', 40)
+        && data.source in ['arxiv', 'semantic_scholar', 'openalex']
+        && isStr(data.url, 5, 500)
+        && (!('categories' in data) || isBoundedStrList(data.categories, 20))
+        && (!('citationCount' in data) || (data.citationCount is number && data.citationCount >= 0 && data.citationCount <= 1000000))
+        && (!('references' in data) || isBoundedStrList(data.references, 100))
+        && (!('facets' in data) || data.facets is map)
+        && isOptStr(data, 'facetModel', 80)
+        && isStr(data.cachedAt, 10, 64);
+    }
+
+    function isValidCombo(data) {
+      return data.keys().hasAll(['id', 'ideaId', 'ideaHash', 'title', 'paperAId', 'paperBId', 'hypothesis', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ideaId', 'ideaHash', 'title',
+          'paperAId', 'paperATitle', 'paperBId', 'paperBTitle',
+          'hypothesis', 'whyAuthorsMissedIt', 'predictedUpside',
+          'cheapestDecisiveTest', 'experimentSkeleton', 'killCriteria',
+          'mechanismQuoteA', 'limitationQuoteB',
+          'wholePaperCosine', 'mechLimSimilarity', 'citationDisjoint',
+          'rubric', 'adversary', 'noveltyReport',
+          'status', 'killReasons', 'modelUsed', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ideaId)
+        && isValidId(data.ideaHash)
+        && isStr(data.title, 3, 300)
+        && isStr(data.paperAId, 1, 128)
+        && isOptStr(data, 'paperATitle', 500)
+        && isStr(data.paperBId, 1, 128)
+        && isOptStr(data, 'paperBTitle', 500)
+        && isStr(data.hypothesis, 10, 2500)
+        && isOptStr(data, 'whyAuthorsMissedIt', 2000)
+        && isOptStr(data, 'predictedUpside', 1000)
+        && isOptStr(data, 'cheapestDecisiveTest', 1500)
+        && isOptStr(data, 'experimentSkeleton', 2500)
+        && isOptStr(data, 'killCriteria', 1000)
+        && isOptStr(data, 'mechanismQuoteA', 1000)
+        && isOptStr(data, 'limitationQuoteB', 1000)
+        && (!('wholePaperCosine' in data) || (data.wholePaperCosine is number && data.wholePaperCosine >= -1 && data.wholePaperCosine <= 1))
+        && (!('mechLimSimilarity' in data) || (data.mechLimSimilarity is number && data.mechLimSimilarity >= -1 && data.mechLimSimilarity <= 1))
+        && (!('citationDisjoint' in data) || data.citationDisjoint is bool)
+        && (!('rubric' in data) || data.rubric is map)
+        && (!('adversary' in data) || data.adversary is map)
+        && (!('noveltyReport' in data) || data.noveltyReport is map)
+        && data.status in ['shipped', 'killed']
+        && (!('killReasons' in data) || isBoundedStrList(data.killReasons, 12))
+        && isOptStr(data, 'modelUsed', 80)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidWatch(data) {
+      return data.keys().hasAll(['id', 'ideaId', 'label', 'queries', 'comboIds', 'active', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ideaId', 'label', 'queries', 'comboIds', 'fingerprints',
+          'active', 'lastCheckedAt', 'lastResultCount', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ideaId)
+        && isStr(data.label, 2, 200)
+        && isBoundedStrList(data.queries, 20)
+        && isBoundedStrList(data.comboIds, 20)
+        && (!('fingerprints' in data) || (data.fingerprints is list && data.fingerprints.size() <= 20))
+        && data.active is bool
+        && isOptStr(data, 'lastCheckedAt', 64)
+        && (!('lastResultCount' in data) || (data.lastResultCount is number && data.lastResultCount >= 0 && data.lastResultCount <= 500))
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['id', 'watchId', 'comboId', 'paperId', 'paperTitle', 'classification', 'evidenceQuote', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'watchId', 'comboId', 'comboTitle', 'paperId', 'paperTitle',
+          'paperUrl', 'classification', 'evidenceQuote', 'rationale',
+          'simulated', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.watchId)
+        && isValidId(data.comboId)
+        && isOptStr(data, 'comboTitle', 300)
+        && isStr(data.paperId, 1, 128)
+        && isStr(data.paperTitle, 2, 500)
+        && isOptStr(data, 'paperUrl', 500)
+        && data.classification in ['strengthens', 'kills', 'already-done', 'irrelevant']
+        && isStr(data.evidenceQuote, 5, 1500)
+        && isOptStr(data, 'rationale', 1500)
+        && (!('simulated' in data) || data.simulated is bool)
+        && isStr(data.createdAt, 10, 64);
+    }
+
+    function isValidLlmCallLog(data) {
+      return data.keys().hasAll(['id', 'timestamp', 'route', 'model', 'totalTokens', 'latencyMs', 'status'])
+        && data.keys().hasOnly([
+          'id', 'timestamp', 'route', 'stage', 'model', 'fallbackUsed',
+          'inputTokens', 'outputTokens', 'totalTokens', 'latencyMs',
+          'status', 'errorMessage'
+        ])
+        && isValidId(data.id)
+        && isStr(data.timestamp, 10, 64)
+        && isStr(data.route, 1, 120)
+        && isOptStr(data, 'stage', 80)
+        && isStr(data.model, 2, 80)
+        && (!('fallbackUsed' in data) || data.fallbackUsed is bool)
+        && (!('inputTokens' in data) || (data.inputTokens is number && data.inputTokens >= 0 && data.inputTokens <= 1000000))
+        && (!('outputTokens' in data) || (data.outputTokens is number && data.outputTokens >= 0 && data.outputTokens <= 1000000))
+        && data.totalTokens is number && data.totalTokens >= 0 && data.totalTokens <= 2000000
+        && data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 600000
+        && data.status in ['ok', 'error', 'fallback_ok', 'budget_blocked']
+        && isOptStr(data, 'errorMessage', 500);
+    }
+
+    function isValidBudgetCounter(data) {
+      return data.keys().hasAll(['id', 'datePacific', 'flashPrimaryUsed', 'flashFallbackUsed', 'litePrimaryUsed', 'liteFallbackUsed', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'datePacific', 'flashPrimaryUsed', 'flashFallbackUsed',
+          'litePrimaryUsed', 'liteFallbackUsed', 'embedCallsUsed', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isStr(data.datePacific, 10, 20)
+        && data.flashPrimaryUsed is number && data.flashPrimaryUsed >= 0 && data.flashPrimaryUsed <= 1000
+        && data.flashFallbackUsed is number && data.flashFallbackUsed >= 0 && data.flashFallbackUsed <= 1000
+        && data.litePrimaryUsed is number && data.litePrimaryUsed >= 0 && data.litePrimaryUsed <= 10000
+        && data.liteFallbackUsed is number && data.liteFallbackUsed >= 0 && data.liteFallbackUsed <= 10000
+        && (!('embedCallsUsed' in data) || (data.embedCallsUsed is number && data.embedCallsUsed >= 0 && data.embedCallsUsed <= 50000))
+        && isStr(data.updatedAt, 10, 64);
+    }
+
+    // =========================================================================
+    // Public No-Login Research Catalog & Judge Audit Collections (Zero PII)
+    // =========================================================================
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    match /ideas/{ideaId} {
+      allow get: if isValidId(ideaId);
+      allow list: if resource.data.ideaHash is string;
+      allow create: if isValidId(ideaId) && incoming().id == ideaId && isValidIdea(incoming());
+      allow update: if isValidId(ideaId)
+        && isValidIdea(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['expandedQueries', 'sourceStatus', 'funnel', 'comboIds', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /papers/{paperId} {
+      allow get: if isValidId(paperId);
+      allow list: if resource.data.source in ['arxiv', 'semantic_scholar', 'openalex'];
+      allow create: if isValidId(paperId) && incoming().id == paperId && isValidPaper(incoming());
+      allow update: if isValidId(paperId)
+        && isValidPaper(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['facets', 'facetModel', 'citationCount', 'references', 'cachedAt']);
+      allow delete: if false;
+    }
+
+    match /combos/{comboId} {
+      allow get: if isValidId(comboId);
+      allow list: if resource.data.status in ['shipped', 'killed'];
+      allow create: if isValidId(comboId) && incoming().id == comboId && isValidCombo(incoming());
+      allow update: if isValidId(comboId)
+        && isValidCombo(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['adversary', 'noveltyReport', 'rubric', 'status', 'killReasons']);
+      allow delete: if false;
+    }
+
+    match /watches/{watchId} {
+      allow get: if isValidId(watchId);
+      allow list: if resource.data.active is bool;
+      allow create: if isValidId(watchId) && incoming().id == watchId && isValidWatch(incoming());
+      allow update: if isValidId(watchId)
+        && isValidWatch(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'lastCheckedAt', 'lastResultCount', 'queries', 'comboIds', 'fingerprints']);
+      allow delete: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId);
+      allow list: if resource.data.classification in ['strengthens', 'kills', 'already-done', 'irrelevant'];
+      allow create: if isValidId(alertId) && incoming().id == alertId && isValidAlert(incoming());
+      allow update, delete: if false;
+    }
+
+    match /llm_call_logs/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if resource.data.status in ['ok', 'error', 'fallback_ok', 'budget_blocked'];
+      allow create: if isValidId(logId) && incoming().id == logId && isValidLlmCallLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /budget_counters/{dateId} {
+      allow get: if isValidId(dateId);
+      allow list: if resource.data.datePacific is string;
+      allow create: if isValidId(dateId) && incoming().id == dateId && isValidBudgetCounter(incoming());
+      allow update: if isValidId(dateId)
+        && isValidBudgetCounter(incoming())
+        && incoming().id == existing().id
+        && incoming().datePacific == existing().datePacific
+        && incoming().flashPrimaryUsed >= existing().flashPrimaryUsed
+        && incoming().flashFallbackUsed >= existing().flashFallbackUsed
+        && incoming().litePrimaryUsed >= existing().litePrimaryUsed
+        && incoming().liteFallbackUsed >= existing().liteFallbackUsed
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'flashPrimaryUsed', 'flashFallbackUsed', 'litePrimaryUsed',
+          'liteFallbackUsed', 'embedCallsUsed', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
