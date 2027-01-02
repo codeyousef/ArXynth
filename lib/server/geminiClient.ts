@@ -27,9 +27,10 @@ export function getGeminiClient(): GoogleGenAI | null {
   return sharedAiClient;
 }
 
-// Short 3-minute in-memory cooldown for transiently overloaded/timed-out model buckets
+// Short 60-second cooldown for transient timeouts/503s; 10-minute cooldown for Free Tier daily RPD 429s
 const modelCooldownUntil = new Map<string, number>();
-const OVERLOAD_COOLDOWN_MS = 180_000;
+const OVERLOAD_COOLDOWN_MS = 60_000;
+const DAILY_QUOTA_COOLDOWN_MS = 600_000;
 
 function getActiveCooledDownModels(): string[] {
   const now = Date.now();
@@ -172,7 +173,8 @@ export async function callGeminiStructured<T>(
 
     triedModels.push(decision.model);
     const t0 = Date.now();
-    const attemptTimeoutMs = decision.bucket.startsWith("flash") ? 26000 : 24000;
+    const isFlashBucket = decision.bucket.startsWith("flash");
+    const attemptTimeoutMs = isFlashBucket ? 45000 : 28000;
 
     try {
       const interaction = await withTimeout(
@@ -181,6 +183,7 @@ export async function callGeminiStructured<T>(
           input: opts.prompt,
           system_instruction: opts.systemInstruction,
           store: false,
+          ...(isFlashBucket ? { generation_config: { thinking_level: "low" } } : {}),
           response_format: {
             type: "text",
             mime_type: "application/json",
@@ -241,16 +244,20 @@ export async function callGeminiStructured<T>(
       const latencyMs = Date.now() - t0;
       lastError = err instanceof Error ? err.message : String(err);
 
-      // Only cool down Flash buckets on timeout/503/429 (keep Lite buckets always available as final fallback)
-      const isFlashBucket = decision.bucket === "flashPrimary" || decision.bucket === "flashFallback";
+      // Cool down Flash buckets on timeout/503/429 (keep Lite buckets always available as final fallback)
+      const isFlashFailure = decision.bucket === "flashPrimary" || decision.bucket === "flashFallback";
       if (
-        isFlashBucket &&
+        isFlashFailure &&
         /503|429|timed out|high demand|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(lastError)
       ) {
         if (!opts.budgetState.failedModels.includes(decision.model)) {
           opts.budgetState.failedModels.push(decision.model);
         }
-        modelCooldownUntil.set(decision.model, Date.now() + OVERLOAD_COOLDOWN_MS);
+        const isDailyQuota = /per day|daily|RPD/i.test(lastError);
+        modelCooldownUntil.set(
+          decision.model,
+          Date.now() + (isDailyQuota ? DAILY_QUOTA_COOLDOWN_MS : OVERLOAD_COOLDOWN_MS)
+        );
       }
 
       await logLlmCall({

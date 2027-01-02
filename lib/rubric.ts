@@ -29,19 +29,19 @@ const QUANTIFIED_PATTERN =
   /(\d+(\.\d+)?\s*(%|x|×|ms|s|sec|min|mins|hr|hrs|hours|fps|hz|db|psnr|ssim|lpips|fid|fvd|fad|wer|ned|clip|clap|utmos|f-score|cd|chamfer|gb|vram|mb|steps|iters|nfe|tok\/s|tokens\/s|rtf|k|m|pts|points))|(reduce|cut|speedup|faster|lower|higher|gain|margin|bound|<=|>=|<|>)/i;
 
 const TIME_WITHIN_ONE_DAY_PATTERN =
-  /(\b([1-9]|1[0-9]|2[0-4])\s*(h|hr|hrs|hour|hours)\b|\b(<=|under|within|less than)\s*(1\s*day|24\s*h|24\s*hours|a\s*day)\b|\b[1-9]\d*\s*(min|mins|minutes)\b|\bsingle\s*(a100|h100|rtx\s*4090|gpu|mac|m3|m4)\b|\b1x\s*(a100|h100|rtx\s*4090)\b)/i;
+  /(\b([1-9]|1[0-9]|2[0-4])\s*(h|hr|hrs|hour|hours)\b|\b(<=|under|within|less than|over|in)\s*(1[\s-]day|24\s*h|24\s*hours|a\s*day)\b|\b1[\s-]day\b|\b[1-9]\d*\s*(min|mins|minutes)\b|\bsingle\s*(a100|h100|l40|t4|v100|rtx\s*\d{4}|gpu|mac|m[1-4])\b|\b1x\s*(a100|h100|l40|t4|v100|rtx\s*\d{4}|gpu|m[1-4])\b|\bapple\s*silicon\b)/i;
 
 const MULTI_DAY_PATTERN =
   /(\b([2-9]|[1-9]\d+)\s*(days|weeks|months)\b|\b(48|72|96|100)\s*(h|hrs|hours)\b|\bmulti-week\b|\b64\s*gpus?\b)/i;
 
 const DATASET_OR_BENCHMARK_PATTERN =
-  /(objaverse|gso|google scanned objects|t3bench|gp?t?eval3d|shapenet|scannet|mip-nerf|dtu|abo|omniobject3d|mvimgnet|thuman|co3d|ruler|needle-in-a-haystack|longbench|gsm8k|math-500|math|mmlu|wikitext|sharegpt|swe-bench|gaia|toolbench|webarena|osworld|alfworld|vbench|ucf-101|msr-vtt|webvid|evalcrafter|musiccaps|audiocaps|songdescriber|jamendo|geneval|dpg-bench|anytext|mario-eval|t2i-compbench|librispeech|seed-tts|vctk|expresso|imagenet|cifar|mmmu|mathvista|pope|video-mme|docvqa|libero|calvin|rlbench|simplerenv|meta-world|mt-bench|rewardbench|livecodebench|ifeval|prompt|benchmark|dataset)/i;
+  /(objaverse|gso|google scanned objects|t3bench|gp?t?eval3d|shapenet|scannet|mip-nerf|dtu|abo|omniobject3d|mvimgnet|thuman|co3d|ruler|needle-in-a-haystack|longbench|gsm8k|math-500|math|mmlu|wikitext|sharegpt|swe-bench|gaia|toolbench|webarena|osworld|alfworld|vbench|ucf-101|msr-vtt|webvid|evalcrafter|musiccaps|audiocaps|songdescriber|jamendo|geneval|dpg-bench|anytext|mario-eval|t2i-compbench|librispeech|seed-tts|vctk|expresso|imagenet|cifar|mmmu|mathvista|pope|video-mme|docvqa|libero|calvin|rlbench|simplerenv|meta-world|mt-bench|rewardbench|livecodebench|ifeval|prompt|benchmark|dataset|eval(?:uation)?\s*(?:set|pairs|suite))/i;
 
 const METRIC_PATTERN =
-  /(clip|clap|fid|fvd|fad|psnr|ssim|lpips|chamfer|f-score|iou|wer|ned|ocr|utmos|sim-o|perplexity|ppl|accuracy|pass@1|success rate|win rate|ttft|tokens\/s|tok\/s|throughput|rtf|wall-clock|runtime|latency|seconds|minutes|vram|gpu-hours|kid|user study|edge|manifold|normal|albedo|roughness|relighting|sds|vbench|geneval|hz|ece)/i;
+  /(clip|clap|fid|fvd|fad|psnr|ssim|lpips|chamfer|f-score|iou|wer|cer|ned|ocr|utmos|mos|secs|sim-o|speaker similarity|pesq|stoi|perplexity|ppl|accuracy|pass@1|f1|bleu|rouge|success rate|win rate|ttft|first-packet|tokens\/s|tok\/s|throughput|rtf|wall-clock|runtime|latency|seconds|minutes|vram|memory|gpu-hours|kid|user study|edge|manifold|normal|albedo|roughness|relighting|sds|vbench|geneval|hz|ece)/i;
 
 const BASELINE_PATTERN =
-  /(baseline|vs\.?|versus|compared to|ablation|original|vanilla|upstream|control|paper b|unmodified|standard)/i;
+  /(baseline|vs\.?|versus|compared to|relative to|against|ablation|original|vanilla|upstream|control|paper b|unmodified|standard|replace|replacing|swap|swapping|uncompressed|full-precision|without)/i;
 
 export function hasSubstantiveQuote(quote: string | undefined): boolean {
   if (!quote) return false;

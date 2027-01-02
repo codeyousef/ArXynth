@@ -566,7 +566,7 @@ export async function runResearchPipeline(params: {
         stage: `combo_synthesis_${idx + 1}`,
         tier: "flash",
         budgetState,
-        systemInstruction: `You are a rigorous AI research architect for ArXynth (${domainCfg.label}). Synthesize a concrete, falsifiable cross-paper combination where Paper A's mechanism addresses Paper B's stated limitation. NEVER claim 'novel' or 'discovery'—frame strictly as a testable candidate lead. Copy mechanismQuoteA and limitationQuoteB verbatim from the provided abstracts. Name a domain-specific benchmark/dataset (${domainCfg.benchmarks.join(", ")}), metric (${domainCfg.metrics.join(", ")}), baseline comparison, <= 1 day compute budget, and numeric kill criteria. Return strict JSON.`,
+        systemInstruction: `You are a rigorous AI research architect for ArXynth (${domainCfg.label}). Synthesize a concrete, falsifiable cross-paper combination where Paper A's mechanism addresses Paper B's stated limitation. NEVER claim 'novel' or 'discovery'—frame strictly as a testable candidate lead. Copy mechanismQuoteA and limitationQuoteB verbatim from the provided abstracts. In cheapestDecisiveTest, explicitly name: (1) a domain benchmark/dataset (${domainCfg.benchmarks.join(", ")}), (2) quantitative metric(s) (${domainCfg.metrics.join(", ")}), (3) an explicit comparison vs. Paper B baseline, and (4) a <= 1 day single-GPU runtime (e.g., "within 8 hours on 1x A100/RTX 4090"). Include numeric thresholds in both predictedUpside and killCriteria. Return strict JSON.`,
         prompt: `User Idea: ${params.prompt}
 Target Domain: ${domainCfg.label}
 ${crossDomainNote}
@@ -643,7 +643,11 @@ Whole-paper cosine: ${pair.wholePaperCosine} (Goldilocks ${pair.goldilocksBandUs
           stage: `adversary_kill_${idx + 1}`,
           tier: "flash",
           budgetState,
-          systemInstruction: `You are a ruthless adversarial peer reviewer trying to KILL a proposed ${domainCfg.label} research combination. Look for trivial swaps, hidden prior art inside the retrieved paper pool, or untestable claims. CRITICAL RULE: Every ID in citedPaperIds MUST be copied verbatim from the RETRIEVED PAPER POOL below. Never invent or recall outside paper IDs. Return strict JSON.`,
+          systemInstruction: `You are a calibrated, evidence-driven adversarial peer reviewer for ${domainCfg.label} research combinations. Evaluate honestly using three verdicts:
+- "killed": ONLY if (a) a specific paper in RETRIEVED PAPER POOL already combines both mechanisms, (b) Paper A and Paper B are trivially the same method/architecture, or (c) there is a hard structural incompatibility that makes the 1-day test impossible or meaningless.
+- "weakened": There are real domain-transfer risks, engineering overhead, or adjacent methods in the pool, BUT no exact overlap was found and the <= 1 day decisive test can still cleanly falsify the hypothesis.
+- "survives": Paper A's mechanism plausibly addresses Paper B's stated limitation across disjoint communities with no direct overlap in the retrieved pool and a clean 1-day test.
+CRITICAL RULE: Every ID in citedPaperIds MUST be copied verbatim from the RETRIEVED PAPER POOL below (or leave citedPaperIds as [] if no pool paper is relevant). Never invent outside paper IDs. Return strict JSON.`,
           prompt: `${extraWarning}
 PROPOSED COMBINATION:
 Title: ${synth.title}

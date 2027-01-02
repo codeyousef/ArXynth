@@ -292,7 +292,7 @@ service cloud.firestore {
 
     match /watches/{watchId} {
       allow get: if isValidId(watchId);
-      allow list: if resource.data.active is bool;
+      allow list: if request.query.limit <= 100;
       allow create: if isValidId(watchId) && incoming().id == watchId && isValidWatch(incoming());
       allow update: if isValidId(watchId)
         && isValidWatch(incoming())
@@ -304,14 +304,14 @@ service cloud.firestore {
 
     match /alerts/{alertId} {
       allow get: if isValidId(alertId);
-      allow list: if resource.data.classification in ['strengthens', 'kills', 'already-done', 'irrelevant'];
+      allow list: if request.query.limit <= 100;
       allow create: if isValidId(alertId) && incoming().id == alertId && isValidAlert(incoming());
       allow update, delete: if false;
     }
 
     match /llm_call_logs/{logId} {
       allow get: if isValidId(logId);
-      allow list: if resource.data.status in ['ok', 'error', 'fallback_ok', 'budget_blocked'];
+      allow list: if request.query.limit <= 200;
       allow create: if isValidId(logId) && incoming().id == logId && isValidLlmCallLog(incoming());
       allow update, delete: if false;
     }

@@ -180,3 +180,30 @@ test("selectShippedAndKilled caps shipped combos at max 3 and ranks descending",
   assert.equal(killed.length, 3);
   assert.ok(killed.every((c) => c.status === "killed" && c.killReasons.length > 0));
 });
+
+test("Regression: concrete 1x RTX 4090 replacement test on VCTK with SECS + latency passes testability gate", () => {
+  const result = evaluateRubricAndGates({
+    mechanismQuoteA:
+      "CosyVoice 2 introduces finite scalar quantization speech tokens enabling streaming zero-shot voice synthesis with 150ms first-packet latency.",
+    limitationQuoteB:
+      "Current expressive audio backbones degrade in speaker similarity and exceed 500ms latency under 4-bit edge quantization.",
+    wholePaperCosine: 0.62,
+    mechLimSimilarity: 0.74,
+    citationDisjoint: true,
+    subCommunityDisjoint: true,
+    cheapestDecisiveTest:
+      "Replace the audio backbone speaker conditioning module with extracted CosyVoice 2 speaker embeddings on 100 VCTK evaluation pairs using 4-bit quantized weights on 1x RTX 4090.",
+    predictedUpside: "Cut first-packet latency by 40% while maintaining SECS above 0.75.",
+    killCriteria:
+      "If SECS drops below 0.70 or first-packet latency exceeds 500ms under 4-bit quantization on 1x RTX 4090, reject.",
+    datasetMentioned: "VCTK",
+    metricMentioned: "SECS and first-packet latency",
+    adversary: { ...survivingAdversary, verdict: "weakened", trivialityRisk: "medium" },
+    coOccurrenceHits: 0,
+  });
+
+  assert.equal(result.gates.testableWithinOneDay, true);
+  assert.equal(result.passedAllGates, true);
+  assert.ok(result.total > MIN_SHIP_SCORE, `Expected score > ${MIN_SHIP_SCORE}, got ${result.total}`);
+});
+

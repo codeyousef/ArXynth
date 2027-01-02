@@ -11,16 +11,61 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trigger batched watch check slices
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup latest LTS Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Determine execution mode (Direct vs HTTP Endpoint)
+        id: mode
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          # Prefer direct runner whenever GEMINI_API_KEY is configured or APP_URL is an AI Studio preview/wrapper URL
+          IS_PREVIEW_URL=false
+          case "$APP_URL" in
+            *ais-pre-*|*ais-dev-*|*ai.studio*) IS_PREVIEW_URL=true ;;
+          esac
+
+          if [ -n "$GEMINI_API_KEY" ] && { [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ] || [ "$IS_PREVIEW_URL" = "true" ]; }; then
+            echo "run_mode=direct" >> "$GITHUB_OUTPUT"
+            echo "Using direct standalone runner (no public APP_URL needed)."
+          elif [ -n "$APP_URL" ] && [ -n "$CRON_SECRET" ] && [ "$IS_PREVIEW_URL" = "false" ]; then
+            echo "run_mode=http" >> "$GITHUB_OUTPUT"
+            echo "Using published HTTP cron endpoint at $APP_URL."
+          else
+            echo "ERROR: Add GEMINI_API_KEY to GitHub Actions secrets to run watches directly without APP_URL (AI Studio ais-pre/ais-dev preview URLs redirect unauthenticated curl requests with HTTP 302)."
+            exit 1
+          fi
+
+      - name: Install dependencies (Direct mode)
+        if: steps.mode.outputs.run_mode == 'direct'
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Run standalone watch check against arXiv, Gemini & Firestore
+        if: steps.mode.outputs.run_mode == 'direct'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
+          OPENALEX_MAILTO: ${{ secrets.OPENALEX_MAILTO }}
+        run: npx --yes tsx scripts/run-watch-cron.ts
+
+      - name: Trigger batched watch check slices via HTTP endpoint
+        if: steps.mode.outputs.run_mode == 'http'
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "APP_URL and CRON_SECRET GitHub Actions secrets must be configured."
-            exit 1
-          fi
-
           OFFSET=0
           MAX_SLICES=5
           SLICE=0

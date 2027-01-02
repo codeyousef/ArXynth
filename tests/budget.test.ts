@@ -60,6 +60,34 @@ test("Daily Flash reserve 18/20 cascades to Flash fallback 3.6-flash then Lite 3
   const d2 = selectModelForCall({ tier: "flash", counter, runFlashCallsUsed: 0 });
   assert.equal(d2.model, MODELS.LITE_PRIMARY);
   assert.equal(d2.fallbackUsed, true);
+  assert.ok(d2.reason?.includes("Daily Flash reserve (18/20) reached"));
+
+  // Regression: transient skip/timeout while daily reserve is NOT exhausted must NOT claim 18/20 reached
+  const lowUsageCounter = {
+    ...createEmptyBudgetCounter("2027-01-01"),
+    flashPrimaryUsed: 3,
+    flashFallbackUsed: 3,
+  };
+  const dSkipped = selectModelForCall({
+    tier: "flash",
+    counter: lowUsageCounter,
+    runFlashCallsUsed: 0,
+    skipModels: [MODELS.FLASH_PRIMARY, MODELS.FLASH_FALLBACK],
+  });
+  assert.equal(dSkipped.model, MODELS.LITE_PRIMARY);
+  assert.equal(dSkipped.fallbackUsed, true);
+  assert.equal(dSkipped.reason?.includes("18/20"), false);
+  assert.ok(dSkipped.reason?.includes("transiently unavailable"));
+
+  const dLiteSkipped = selectModelForCall({
+    tier: "lite",
+    counter: lowUsageCounter,
+    runFlashCallsUsed: 0,
+    skipModels: [MODELS.LITE_PRIMARY],
+  });
+  assert.equal(dLiteSkipped.model, MODELS.LITE_FALLBACK);
+  assert.equal(dLiteSkipped.reason?.includes("450/500"), false);
+  assert.ok(dLiteSkipped.reason?.includes("transiently unavailable"));
 
   counter = {
     ...counter,

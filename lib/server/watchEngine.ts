@@ -125,7 +125,10 @@ export async function runWatchBatchCheck(params: {
 
   for (const watch of sliced.batch) {
     const domainCfg = getDomainConfig(watch.domain);
-    const queryText = watch.queries[0] || domainCfg.queryTemplates[0];
+    const watchQueries = Array.isArray(watch.queries) ? watch.queries : [];
+    const watchFingerprints = Array.isArray(watch.fingerprints) ? watch.fingerprints : [];
+    const watchComboIds = Array.isArray(watch.comboIds) ? watch.comboIds : [];
+    const queryText = watchQueries[0] || domainCfg.queryTemplates[0];
     const arxivRes = await searchArxiv(
       queryText,
       4,
@@ -135,14 +138,14 @@ export async function runWatchBatchCheck(params: {
     );
     papersScanned += arxivRes.papers.length;
 
-    const topFingerprint: ComboFingerprint = watch.fingerprints[0] || {
-      comboId: watch.comboIds[0] || "combo_watched",
-      comboTitle: watch.label,
+    const topFingerprint: ComboFingerprint = watchFingerprints[0] || {
+      comboId: watchComboIds[0] || "combo_watched",
+      comboTitle: watch.label || "Watched research lead",
       paperAId: "paper_a",
       paperBId: "paper_b",
-      mechanismTerms: watch.queries.slice(0, 3),
+      mechanismTerms: watchQueries.slice(0, 3),
       limitationTerms: domainCfg.disjointnessSignals.slice(0, 2),
-      hypothesisSummary: watch.label,
+      hypothesisSummary: watch.label || "Watched research lead",
     };
 
     // Classify top 2 most recent arXiv papers per watch slice to avoid cron timeout

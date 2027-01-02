@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   setDoc,
   updateDoc,
@@ -246,13 +247,11 @@ export async function listLlmCallLogs(maxItems = 80): Promise<LlmCallLogRecord[]
   try {
     const q = query(
       collection(db, "llm_call_logs"),
-      where("status", "in", ["ok", "error", "fallback_ok", "budget_blocked"]),
+      orderBy("timestamp", "desc"),
       limit(maxItems)
     );
     const snap = await getDocs(q);
-    const logs = snap.docs.map((d) => d.data() as LlmCallLogRecord);
-    logs.sort((a, b) => (b.timestamp || "").localeCompare(a.timestamp || ""));
-    return logs;
+    return snap.docs.map((d) => d.data() as LlmCallLogRecord);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, "llm_call_logs");
   }
@@ -349,11 +348,26 @@ export async function deleteWatchById(watchId: string): Promise<boolean> {
 
 export async function listWatches(maxItems = 40): Promise<WatchRecord[]> {
   try {
-    const q = query(collection(db, "watches"), where("active", "in", [true, false]), limit(maxItems));
+    const q = query(collection(db, "watches"), orderBy("createdAt", "desc"), limit(maxItems));
     const snap = await getDocs(q);
-    const items = snap.docs.map((d) => d.data() as WatchRecord);
-    items.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-    return items;
+    return snap.docs.map((d) => {
+      const raw = d.data() as Partial<WatchRecord>;
+      return {
+        id: raw.id || d.id,
+        ideaId: raw.ideaId || "idea_unknown",
+        ...(raw.domain ? { domain: raw.domain } : {}),
+        label: raw.label || "Saved Research Watch",
+        queries: Array.isArray(raw.queries) ? raw.queries : [],
+        comboIds: Array.isArray(raw.comboIds) ? raw.comboIds : [],
+        fingerprints: Array.isArray(raw.fingerprints) ? raw.fingerprints : [],
+        active: Boolean(raw.active),
+        ...(raw.lastCheckedAt ? { lastCheckedAt: raw.lastCheckedAt } : {}),
+        ...(typeof raw.lastResultCount === "number"
+          ? { lastResultCount: raw.lastResultCount }
+          : {}),
+        createdAt: raw.createdAt || new Date().toISOString(),
+      };
+    });
   } catch (err) {
     console.warn("Firestore listWatches warning:", err instanceof Error ? err.message : String(err));
     return [];
@@ -389,13 +403,11 @@ export async function listAlerts(maxItems = 50): Promise<AlertRecord[]> {
   try {
     const q = query(
       collection(db, "alerts"),
-      where("classification", "in", ["strengthens", "kills", "already-done", "irrelevant"]),
+      orderBy("createdAt", "desc"),
       limit(maxItems)
     );
     const snap = await getDocs(q);
-    const items = snap.docs.map((d) => d.data() as AlertRecord);
-    items.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
-    return items;
+    return snap.docs.map((d) => d.data() as AlertRecord);
   } catch (err) {
     console.warn("Firestore listAlerts warning:", err instanceof Error ? err.message : String(err));
     return [];

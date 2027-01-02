@@ -273,8 +273,11 @@ export function rankCandidatePairs(
       const citationDisjointComponent = Number((citation.citationDisjoint ? 0.12 : -0.1).toFixed(4));
       const authorDisjointComponent = Number((authors.authorDisjoint ? 0.06 : -0.08).toFixed(4));
       const subCommunityComponent = Number((subCommunityDisjoint ? 0.06 : 0).toFixed(4));
-      // Cross-domain jump gets a non-gate bonus so cross-domain transfers bubble up naturally
-      const crossDomainBonus = Number((isCrossDomain && allowCrossDomain ? 0.07 : 0).toFixed(4));
+      // Cross-domain jump gets a non-gate bonus when Paper A transfers into the user's target domain (or any domain if unspecified)
+      const alignsWithTarget = !opts.targetDomain || paperBDomain === opts.targetDomain;
+      const crossDomainBonus = Number(
+        (isCrossDomain && allowCrossDomain && alignsWithTarget ? 0.07 : 0).toFixed(4)
+      );
 
       const totalPairScore = Number(
         (
@@ -321,15 +324,32 @@ export function rankCandidatePairs(
   candidates.sort((a, b) => b.compositePairScore - a.compositePairScore);
 
   const seenUndirected = new Set<string>();
+  const usedPapers = new Set<string>();
   const topPairs: CandidatePair[] = [];
 
+  // Pass 1: diversify top pairs so one noisy paper cannot monopolize all 3 synthesis slots
   for (const pair of candidates) {
-    if (!pair.inGoldilocksBand && topPairs.length >= maxPairs) continue;
+    if (!pair.inGoldilocksBand) continue;
     const key = [pair.paperA.id, pair.paperB.id].sort().join("::");
     if (seenUndirected.has(key)) continue;
+    if (usedPapers.has(pair.paperA.id) || usedPapers.has(pair.paperB.id)) continue;
     seenUndirected.add(key);
+    usedPapers.add(pair.paperA.id);
+    usedPapers.add(pair.paperB.id);
     topPairs.push(pair);
     if (topPairs.length >= maxPairs) break;
+  }
+
+  // Pass 2: if corpus is small, fill remaining slots allowing paper reuse (still undirected-unique)
+  if (topPairs.length < maxPairs) {
+    for (const pair of candidates) {
+      if (!pair.inGoldilocksBand && topPairs.length >= maxPairs) continue;
+      const key = [pair.paperA.id, pair.paperB.id].sort().join("::");
+      if (seenUndirected.has(key)) continue;
+      seenUndirected.add(key);
+      topPairs.push(pair);
+      if (topPairs.length >= maxPairs) break;
+    }
   }
 
   return {

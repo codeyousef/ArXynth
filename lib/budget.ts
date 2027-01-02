@@ -72,12 +72,12 @@ export function selectModelForCall(params: {
 
   if (params.tier === "flash") {
     const canUseFlashInRun = params.runFlashCallsUsed < BUDGET_LIMITS.PER_RUN_FLASH_HARD_CAP;
+    const flashPrimaryExhausted =
+      params.counter.flashPrimaryUsed >= BUDGET_LIMITS.FLASH_PRIMARY_DAILY_RESERVE;
+    const flashFallbackExhausted =
+      params.counter.flashFallbackUsed >= BUDGET_LIMITS.FLASH_FALLBACK_DAILY_RESERVE;
 
-    if (
-      canUseFlashInRun &&
-      !skip.has(MODELS.FLASH_PRIMARY) &&
-      params.counter.flashPrimaryUsed < BUDGET_LIMITS.FLASH_PRIMARY_DAILY_RESERVE
-    ) {
+    if (canUseFlashInRun && !skip.has(MODELS.FLASH_PRIMARY) && !flashPrimaryExhausted) {
       return {
         allowed: true,
         model: MODELS.FLASH_PRIMARY,
@@ -86,17 +86,15 @@ export function selectModelForCall(params: {
       };
     }
 
-    if (
-      canUseFlashInRun &&
-      !skip.has(MODELS.FLASH_FALLBACK) &&
-      params.counter.flashFallbackUsed < BUDGET_LIMITS.FLASH_FALLBACK_DAILY_RESERVE
-    ) {
+    if (canUseFlashInRun && !skip.has(MODELS.FLASH_FALLBACK) && !flashFallbackExhausted) {
       return {
         allowed: true,
         model: MODELS.FLASH_FALLBACK,
         bucket: "flashFallback",
         fallbackUsed: true,
-        reason: `Routed to Flash fallback bucket (${MODELS.FLASH_FALLBACK}).`,
+        reason: flashPrimaryExhausted
+          ? `Daily Flash primary reserve (18/20) reached; routed to Flash fallback bucket (${MODELS.FLASH_FALLBACK}).`
+          : `Flash primary (${MODELS.FLASH_PRIMARY}) unavailable; routed to Flash fallback bucket (${MODELS.FLASH_FALLBACK}).`,
       };
     }
 
@@ -112,7 +110,9 @@ export function selectModelForCall(params: {
         fallbackUsed: true,
         reason: !canUseFlashInRun
           ? `Per-run Flash cap (${BUDGET_LIMITS.PER_RUN_FLASH_HARD_CAP}) reached; degraded to ${MODELS.LITE_PRIMARY}.`
-          : `Daily Flash reserve (18/20) reached; degraded to ${MODELS.LITE_PRIMARY}.`,
+          : flashPrimaryExhausted && flashFallbackExhausted
+            ? `Daily Flash reserve (18/20) reached; degraded to ${MODELS.LITE_PRIMARY}.`
+            : `Flash buckets transiently unavailable; degraded to ${MODELS.LITE_PRIMARY}.`,
       };
     }
 
@@ -125,7 +125,10 @@ export function selectModelForCall(params: {
         model: MODELS.LITE_FALLBACK,
         bucket: "liteFallback",
         fallbackUsed: true,
-        reason: `Primary Flash & Lite reserves reached; degraded to ${MODELS.LITE_FALLBACK}.`,
+        reason:
+          flashPrimaryExhausted && flashFallbackExhausted
+            ? `Primary Flash & Lite reserves reached; degraded to ${MODELS.LITE_FALLBACK}.`
+            : `Primary Flash & Lite buckets unavailable; degraded to ${MODELS.LITE_FALLBACK}.`,
       };
     }
 
@@ -139,10 +142,10 @@ export function selectModelForCall(params: {
   }
 
   // Lite tier routing
-  if (
-    !skip.has(MODELS.LITE_PRIMARY) &&
-    params.counter.litePrimaryUsed < BUDGET_LIMITS.LITE_PRIMARY_DAILY_RESERVE
-  ) {
+  const litePrimaryExhausted =
+    params.counter.litePrimaryUsed >= BUDGET_LIMITS.LITE_PRIMARY_DAILY_RESERVE;
+
+  if (!skip.has(MODELS.LITE_PRIMARY) && !litePrimaryExhausted) {
     return {
       allowed: true,
       model: MODELS.LITE_PRIMARY,
@@ -160,7 +163,9 @@ export function selectModelForCall(params: {
       model: MODELS.LITE_FALLBACK,
       bucket: "liteFallback",
       fallbackUsed: true,
-      reason: `Lite primary reserve (450/500) reached; routed to ${MODELS.LITE_FALLBACK}.`,
+      reason: litePrimaryExhausted
+        ? `Lite primary reserve (450/500) reached; routed to ${MODELS.LITE_FALLBACK}.`
+        : `Lite primary (${MODELS.LITE_PRIMARY}) transiently unavailable; routed to ${MODELS.LITE_FALLBACK}.`,
     };
   }
 
